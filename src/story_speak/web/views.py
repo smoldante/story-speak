@@ -48,7 +48,6 @@ from story_speak.core.schema import (
     SpanQuestion,
     VoiceChange,
 )
-from story_speak.text.segment import split_paragraphs
 from story_speak.core.store import Story, StoryError, VoiceLab, readable, slug
 from story_speak.runtime.story_jobs import chunking, rendering as render_jobs
 from story_speak.audio.voices import library_voices, resolve_voice, speaker_sampling, voice_library, voice_owner
@@ -797,7 +796,7 @@ def paragraph_layers(story: Story, original: int) -> dict:
 
 
 def chapter_ranges_of(story: Story) -> list[ChapterRange]:
-    count = len(split_paragraphs(story.original())) if story.has(ORIGINAL) else len(story.cleaned())
+    count = len(story.original_paragraphs()) if story.has(ORIGINAL) else len(story.cleaned())
     return chapter_ranges(story.chapters(), count, story.paragraph_map()["clean_of"])
 
 

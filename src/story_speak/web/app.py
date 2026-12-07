@@ -52,7 +52,6 @@ from story_speak.core.schema import (
 )
 from story_speak.cast.carry_over import carry_script
 from story_speak.cast.script_edits import answer_suggestion, edit_segment, edit_span, is_speech, not_speech, reassign_lines, resplit, set_sound, set_speaker
-from story_speak.text.segment import split_paragraphs
 from story_speak.web.server import open_story, profiler, root, runner, services, settings
 from story_speak.runtime.services import BIND_HOST_ENV, SERVICES, ServiceBusy
 from story_speak.core.settings import SETTINGS_PATH, save_settings, settings_from_form, settings_problems
@@ -429,7 +428,7 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
         around = views.clean_neighbours(story, [r.paragraph for r in shown.items]) if show else {}
         context.update(page=shown, diffs=[views.clean_sides(r) for r in shown.items], around=around,
                        chapter_at=views.chapter_starts(story), show=show, flagged=flagged,
-                       tone_exclamations=story.clean_options().tone_exclamations, cleaning=cleaning(runner, story.name))
+                       options=story.clean_options(), cleaning=cleaning(runner, story.name))
     elif tab == "segments":
         cards = views.paragraph_cards(story)
         changed_at = views.voice_changes_by_paragraph(story)
@@ -1061,11 +1060,18 @@ def save_render_options(name: str, retry: str | None = Form(None)):
                         'number, or trim its pauses if that was the problem.</span>')
 
 
-# Turns toning down exclamation marks on or off for this story's clean pass.
+# Sets this story's clean options: copy-editing prose with the model, toning down exclamation marks, and reading script
+# lines.
 @app.post("/story/{name}/clean-options", response_class=HTMLResponse)
-def save_clean_options(name: str, tone_exclamations: str | None = Form(None)):
+def save_clean_options(name: str, tone_exclamations: str | None = Form(None), copy_edit: str | None = Form(None),
+                       script_lines: str | None = Form(None)):
     story = open_story(name)
-    story.write_clean_options(CleanOptions(tone_exclamations=tone_exclamations is not None))
+    before = story.clean_options()
+    story.write_clean_options(CleanOptions(tone_exclamations=tone_exclamations is not None, copy_edit=copy_edit is not None,
+                                           script_lines=script_lines is not None))
+    if before.script_lines != (script_lines is not None):
+        return HTMLResponse('<span class="note ok">Saved. The original splits into paragraphs differently now, so numbers '
+                            'after the first script line can shift; run clean to clean the paragraphs that moved.</span>')
     redo = len(story.recleanable())
     if not redo:
         return HTMLResponse('<span class="note ok">Saved.</span>')
@@ -1277,7 +1283,7 @@ def edit_chapters(request: Request, name: str, action: str = Form(...), start: i
                   blurb: str = Form(""), beats: str = Form("")):
     story = open_story(name)
     edits: dict[str, Callable[[], Chapters]] = {
-        "suggest": lambda: suggest_chapters(split_paragraphs(story.original())),
+        "suggest": lambda: suggest_chapters([p.text for p in story.original_paragraphs()]),
         "merge": lambda: merge_with_previous(story.chapters(), start),
         "split": lambda: start_chapter(story.chapters(), start),
         "title": lambda: rename_chapter(story.chapters(), start, title),

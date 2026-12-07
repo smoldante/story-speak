@@ -32,6 +32,7 @@ from story_speak.text.cleanup import (
     clean_prompt,
     clean_system,
     cleanup_problems,
+    ingest,
     quote_dialogue,
     retry_prompt,
 )
@@ -179,7 +180,7 @@ def run_clean(args):
         story.remove(CLEANED)
         story.discard_questions("clean")
 
-    paragraphs = split_paragraphs(story.original())
+    paragraphs = story.original_paragraphs()
     done = {row.paragraph: row for row in story.cleaned()}
     only = parse_numbers(args.only, 0, len(paragraphs) - 1, "paragraph") if args.only else None
     if args.from_cleaned and only is None:
@@ -191,16 +192,20 @@ def run_clean(args):
     review = CleanReview()
     changed = False
 
-    for i, text in enumerate(paragraphs):
+    for i, paragraph in enumerate(paragraphs):
+        text = paragraph.text
         unchanged = i in done and done[i].original == text and done[i].exclamations_toned == options.tone_exclamations
         if (only is None and unchanged) or (only is not None and i not in only):
             continue
-        client = client or client_from(args)
-        previous = " ".join(done[i - 1].cleaned) if i > 0 else ""
-        source = "\n\n".join(done[i].cleaned) if args.from_cleaned else text
         progress("Cleaning paragraph", i + 1, len(paragraphs))
-        with timer(f"Cleaning paragraph {i + 1}/{len(paragraphs)}"):
-            cleaned, problems = clean_paragraph(client, source, previous, options)
+        if paragraph.line or not options.copy_edit:
+            cleaned, problems = (done[i].cleaned if args.from_cleaned else [ingest(paragraph)]), []
+        else:
+            client = client or client_from(args)
+            previous = " ".join(done[i - 1].cleaned) if i > 0 else ""
+            source = "\n\n".join(done[i].cleaned) if args.from_cleaned else text
+            with timer(f"Cleaning paragraph {i + 1}/{len(paragraphs)}"):
+                cleaned, problems = clean_paragraph(client, source, previous, options)
         row = CleanedParagraph(paragraph=i, original=text, cleaned=cleaned, problems=problems,
                                exclamations_toned=options.tone_exclamations)
         if problems and args.from_cleaned:

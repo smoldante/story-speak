@@ -1,0 +1,81 @@
+¶0
+  n| THE NOTE TAKER [coming forward on her right, the rest crowding after him]:
+  d| There, there, there, there! Who’s hurting you, you silly girl? What do you take me for?
+¶1
+  n| THE BYSTANDER:
+  d| It’s all right: he’s a gentleman: look at his boots. [Explaining to the note taker] She thought you was a copper’s nark, sir.
+¶2
+  n| THE NOTE TAKER [with quick interest]:
+  d| What’s a copper’s nark?
+¶3
+  n| THE BYSTANDER [inept at definition]:
+  d| It’s a—well, it’s a copper’s nark, as you might say. What else would you call it? A sort of informer.
+¶4
+  n| THE FLOWER GIRL [still hysterical]:
+  d| I take my Bible oath I never said a word—
+¶5
+  n| THE NOTE TAKER [overbearing but good-humored]:
+  d| Oh, shut up, shut up. Do I look like a policeman?
+¶6
+  n| THE FLOWER GIRL [far from reassured]:
+  d| Then what did you take down my words for? How do I know whether you took me down right? You just show me what you’ve wrote about me. [The note taker opens his book and holds it steadily under her nose, though the pressure of the mob trying to read it over his shoulders would upset a weaker man]. What’s that? That ain’t proper writing. I can’t read that.
+¶7
+  n| THE NOTE TAKER:
+  d| I can. [Reads, reproducing her pronunciation exactly] “Cheer ap, Keptin; n’ haw ya flahr orf a pore gel.”
+¶8
+  n| THE FLOWER GIRL [much distressed]:
+  d| It’s because I called him Captain. I meant no harm. [To the gentleman] Oh, sir, don’t let him lay a charge agen me for a word like that. You—
+¶9
+  n| THE GENTLEMAN:
+  d| Charge! I make no charge. [To the note taker] Really, sir, if you are a detective, you need not begin protecting me against molestation by young women until I ask you. Anybody could see that the girl meant no harm.
+¶10
+  n| THE BYSTANDERS GENERALLY [demonstrating against police espionage]:
+  d| Course they could. What business is it of yours? You mind your own affairs. He wants promotion, he does. Taking down people’s words! Girl never said a word to him. What harm if she did? Nice thing a girl can’t shelter from the rain without being insulted, etc., etc., etc. [She is conducted by the more sympathetic demonstrators back to her plinth, where she resumes her seat and struggles with her emotion].
+¶11
+  n| THE BYSTANDER:
+  d| He ain’t a tec. He’s a blooming busybody: that’s what he is. I tell you, look at his boots.
+¶12
+  n| THE NOTE TAKER [turning on him genially]:
+  d| And how are all your people down at Selsey?
+¶13
+  n| THE BYSTANDER [suspiciously]:
+  d| Who told you my people come from Selsey?
+¶14
+  n| THE NOTE TAKER:
+  d| Never you mind. They did. [To the girl] How do you come to be up so far east? You were born in Lisson Grove.
+¶15
+  n| THE FLOWER GIRL [appalled]:
+  d| Oh, what harm is there in my leaving Lisson Grove? It wasn’t fit for a pig to live in; and I had to pay four-and-six a week. [In tears] Oh, boo—hoo—oo—
+¶16
+  n| THE NOTE TAKER:
+  d| Live where you like; but stop that noise.
+¶17
+  n| THE GENTLEMAN [to the girl]:
+  d| Come, come! he can’t touch you: you have a right to live where you please.
+¶18
+  n| A SARCASTIC BYSTANDER [thrusting himself between the note taker and the gentleman]:
+  d| Park Lane, for instance. I’d like to go into the Housing Question with you, I would.
+¶19
+  n| THE FLOWER GIRL [subsiding into a brooding melancholy over her basket, and talking very low-spiritedly to herself]:
+  d| I’m a good girl, I am.
+¶20
+  n| THE SARCASTIC BYSTANDER [not attending to her]:
+  d| Do you know where _I_ come from?
+¶21
+  n| THE NOTE TAKER [promptly]:
+  d| Hoxton.
+¶22
+  n| Titterings. Popular interest in the note taker’s performance increases.
+¶23
+  n| THE SARCASTIC ONE [amazed]:
+  d| Well, who said I didn’t? Bly me! You know everything, you do.
+¶24
+¶25
+  n| LIZA [in the same tragic tone]:
+  d| But it’s my belief they done the old woman in.
+¶26
+  n| MRS. HIGGINS [puzzled]:
+  d| Done her in?
+¶27
+  n| LIZA:
+  d| Y-e-e-e-es, Lord love you! Why should she die of influenza? She come through diphtheria right enough the year before. I saw her with my own eyes. Fairly blue with it, she was. They all thought she was dead; but my father he kept ladling gin down her throat til she came to so sudden that she bit the bowl off the spoon.

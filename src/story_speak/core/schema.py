@@ -82,8 +82,16 @@ class CleanedParagraph(Record):
 
 # How clean rewrites this story, set on the Clean tab: tone_exclamations keeps "!" only where a line is really shouted,
 # for authors who end most sentences with one.
+# How clean reads a story: copy_edit has the model rewrite each prose paragraph, script_lines reads stretches written as
+# a script one line per paragraph. The defaults are how stories from before these options were cleaned, so they keep
+# their paragraphs; a story taken in now starts from NEW_STORY_CLEAN_OPTIONS.
 class CleanOptions(Record):
     tone_exclamations: bool = False
+    copy_edit: bool = True
+    script_lines: bool = False
+
+
+NEW_STORY_CLEAN_OPTIONS = CleanOptions(copy_edit=False, script_lines=True)
 
 
 # Spans saved while dramatize existed carry `generated`; the feature is gone, so it's dropped on reading.

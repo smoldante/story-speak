@@ -3,8 +3,14 @@
 {% block content %}
 {{ toolbar(name, "clean") }}
 <form id="clean-options" hx-post="/story/{{ name|urlencode }}/clean-options" hx-trigger="change" hx-target="#clean-note" hx-swap="innerHTML">
-  <label class="inline"><input type="checkbox" name="tone_exclamations" value="1" {{ 'checked' if tone_exclamations }}> Tone down
-    exclamation marks: keep "!" only where a line is really shouted, for authors who end most sentences with one</label>
+  <label class="inline"><input type="checkbox" name="copy_edit" value="1" {{ 'checked' if options.copy_edit }}> Copy-edit
+    with the model: llama rewrites each prose paragraph's grammar and phrasing, for machine-translated stories. Off, clean
+    only repairs quotes and needs no model</label>
+  <label class="inline"><input type="checkbox" name="tone_exclamations" value="1" {{ 'checked' if options.tone_exclamations }}> Tone down
+    exclamation marks while copy-editing: keep "!" only where a line is really shouted, for authors who end most sentences with one</label>
+  <label class="inline"><input type="checkbox" name="script_lines" value="1" {{ 'checked' if options.script_lines }}> Read
+    script lines: stretches written as a script ("Beth: Hello", or a name over its speech) become one quoted line per
+    paragraph, with the name as its speaker. Changing this can renumber paragraphs after the first script line</label>
 </form>
 <div id="clean-note" class="toast" aria-live="polite"></div>
 <div class="head chips-inline" id="page-chips">

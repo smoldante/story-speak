@@ -1,0 +1,9 @@
+{
+  "voice_library": "",
+  "narrator": {"names": ["Watson"], "description": "Dr. Watson, Holmes's friend, telling the story in the first person."},
+  "characters": [
+    {"name": "Holmes", "aliases": ["Sherlock Holmes", "Mr. Holmes"], "description": "The detective."},
+    {"name": "the King", "aliases": ["King of Bohemia"], "description": "The King of Bohemia, visiting Holmes masked and incognito."},
+    {"name": "Miss Sutherland", "aliases": ["Mary Sutherland"], "description": "A young typist who asks Holmes to find her missing fiancé."}
+  ]
+}

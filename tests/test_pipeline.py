@@ -51,6 +51,30 @@ def test_one_paragraph_cleans_again_from_the_original_or_from_its_edited_text(tm
     assert story.cleaned()[0].cleaned == ["the cat sat."]
 
 
+# Catches a new story's clean calling the model with copy-edit off, a script line sent to the model when copy-edit is
+# on, or a story from before the clean options losing its copy-edit.
+def test_new_stories_clean_without_a_model_and_script_lines_never_reach_it(tmp_path, monkeypatch):
+    from story_speak.core.store import import_story
+
+    cleaner = FakeCleaner()
+    calls = []
+    monkeypatch.setattr(pipeline, "client_from", lambda args: calls.append(1) or cleaner)
+    text = "teh cat sat.\n\nBeth: Hello there!\n\nTom: Hi.\n\nBeth: 'Bye,' she says.\n\nteh dog ran.\n"
+    story = import_story(tmp_path, "new", text)
+    story_file = tmp_path / "story.txt"
+    story_file.write_text(text)
+
+    clean(story_file, story.work)
+    plain, calls_without_copy_edit = [row.cleaned for row in story.cleaned()], len(calls)
+    story.write_clean_options(story.clean_options().model_copy(update={"copy_edit": True}))
+    clean(story_file, story.work, only="0-4")
+
+    assert plain == [["teh cat sat."], ['Beth: "Hello there!"'], ['Tom: "Hi."'], ["Beth: \"'Bye,' she says.\""], ["teh dog ran."]]
+    assert calls_without_copy_edit == 0
+    assert cleaner.cleaned == ["teh cat sat.", "teh dog ran."] and story.cleaned()[0].cleaned == ["the cat sat."]
+    assert Story(tmp_path / "older").clean_options().copy_edit
+
+
 # Catches a flagged rewrite being thrown away when the run keeps the original, which left the card comparing the
 # original with itself and Accept accepting the original.
 def test_a_flagged_rewrite_waits_beside_the_original_until_accepted(tmp_path, monkeypatch):
