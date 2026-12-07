@@ -71,6 +71,8 @@ table.storage td .muted { font-size: 13px; }
 .chip b { margin-right: 6px; }
 .chip.missing { opacity: 0.5; }
 .chip.stale { border-color: var(--amber); }
+.chip.ready { border-color: var(--ok); color: var(--ok); }
+.chapter-parts { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--border); border-radius: 6px; }
 .chip.tone, .coverage .chip.tone { border-color: var(--tone); color: var(--tone); }
 .chip.tone.empty { border-style: dashed; }
 .chip .chip-seconds { opacity: 0.75; font-size: 12px; }

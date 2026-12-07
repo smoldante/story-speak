@@ -450,6 +450,8 @@ def voice_changes_by_paragraph(story: Story) -> dict[int, list[VoiceChange]]:
         found.setdefault(change.paragraph, []).append(change)
     return found
 
+STITCHABLE = ("current", "broken")
+
 
 # Stitches each group of chunks into its own mp3 under parts/, refusing a group with chunks that have no current audio.
 def stitch_parts(story: Story, spec: str) -> list[Path]:
@@ -458,7 +460,7 @@ def stitch_parts(story: Story, spec: str) -> list[Path]:
         raise ValueError("No chunks yet. Run the chunk pass, then render.")
     groups = parse_parts(spec, len(chunks))
     states = story_chunk_states(story, chunks, cast_of(story))
-    unready = sorted({i for group in groups for i in group if states[i][0] not in ("current", "broken")})
+    unready = sorted({i for group in groups for i in group if states[i][0] not in STITCHABLE})
     if unready:
         raise ValueError(f"Chunks {format_chunk_numbers(set(unready))} have no current audio. Render them first.")
     written = []
@@ -473,11 +475,25 @@ def stitch_parts(story: Story, spec: str) -> list[Path]:
     return written
 
 
-# Stitched parts in story order, by the first chunk in their name (story_121-240.mp3 after story_1-120.mp3).
+# Stitched parts in story order, by the first chunk in their name (part-121-240.mp3 after part-1-120.mp3).
 def parts_of(story: Story) -> list[Path]:
     folder = story.path(PARTS)
     first_chunk = lambda part: int(match.group()) if (match := re.search(r"\d+", part.stem)) else 0
     return sorted(folder.glob("*.mp3"), key=first_chunk) if folder.is_dir() else []
+
+
+# Each chapter's first and last chunk (counted from 1, None without chunks) and how many of its chunks still lack
+# audio to stitch, for turning a range of chapters into a part.
+def chapter_parts(story: Story) -> list[dict]:
+    chunks = chunks_of(story)
+    states = story_chunk_states(story, chunks, cast_of(story))
+    rows = []
+    for r in chapter_ranges_of(story):
+        mine = [i for i, c in enumerate(chunks) if c.paragraph in r.segments]
+        unready = sum(1 for i in mine if states[i][0] not in STITCHABLE)
+        rows.append({"number": r.number, "title": r.title, "count": len(mine), "unready": unready,
+                     "first": mine[0] + 1 if mine else None, "last": mine[-1] + 1 if mine else None})
+    return rows
 
 
 # The take a chunk's audio came from, with what its checks found when it was rendered.

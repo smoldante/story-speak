@@ -139,6 +139,15 @@ const castSorts = {
   name: (a, b) => a.card.dataset.name.localeCompare(b.card.dataset.name, undefined, { sensitivity: "base" }),
 };
 
+// Fills the part's chunk range from the first chunk of the first picked chapter to the last chunk of the last.
+function chapterChunks(form) {
+  const [from, to] = ["from", "to"].map((end) => form.querySelector(`[data-chapter-end="${end}"]`).selectedIndex);
+  const options = [...form.querySelector('[data-chapter-end="from"]').options].slice(Math.min(from, to), Math.max(from, to) + 1);
+  const firsts = options.map((o) => o.dataset.first).filter(Boolean).map(Number);
+  const lasts = options.map((o) => o.dataset.last).filter(Boolean).map(Number);
+  form.elements.ranges.value = firsts.length ? `${Math.min(...firsts)}-${Math.max(...lasts)}` : "";
+}
+
 function setCastSort(select) {
   try { localStorage.setItem(document.getElementById(select.dataset.sortFor).dataset.sortKey, select.value); } catch {}
   applyCastSort();

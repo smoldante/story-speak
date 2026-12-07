@@ -409,7 +409,7 @@ def parse_parts(spec: str, total: int) -> list[set[int]]:
 
 
 def part_name(indexes: set[int]) -> str:
-    return f"story_{format_chunk_numbers(indexes).replace(', ', '_')}.mp3"
+    return f"part-{min(indexes) + 1}-{max(indexes) + 1}.mp3"
 
 
 # The audio each rendered chunk is heard with, in its players and the stitch: denoised when asked and through the voice

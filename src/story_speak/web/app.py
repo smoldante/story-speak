@@ -473,7 +473,7 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
         context.update(questions_context(story, topic, within))
     elif tab == "output":
         context.update(mp3=story.path(STORY_AUDIO), parts=views.parts_of(story), chunk_count=len(views.chunks_of(story)),
-                       denoise=story.render_options().denoise)
+                       denoise=story.render_options().denoise, chapter_parts=views.chapter_parts(story))
     elif tab == "run":
         context.update(panel=views.job_panel(runner))
     elif tab == "storage":

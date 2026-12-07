@@ -369,6 +369,28 @@ def test_the_stories_page_shows_each_storys_stats_and_details(client):
     assert f"created {views.day(story.created())} · updated {views.day(story.updated())}" in alpha
 
 
+# Catches a chapter offered as ready to stitch while one of its chunks has no audio, a chapter's picker option not
+# carrying its chunk range, or a part not named for the chunks it spans.
+def test_output_lists_chapters_to_stitch_with_whether_their_chunks_are_ready(client):
+    http, work = client
+    story = Story(work / "alpha")
+    for p in (0, 1):
+        story.save_cleaned(CleanedParagraph(paragraph=p, original="ab"[p], cleaned=["ab"[p]]))
+    story.write_chapters(Chapters(chapters=[Chapter(start=0, title="The Door"), Chapter(start=1)]))
+    chunks = [Chunk(id=f"c{p}", paragraph=p, speaker="narrator", delivery="neutral", kind="narration",
+                    parts=[ChunkPart(span_id=f"p{p}s0", text=f"Line number {p} here.")], pause_after=0.4) for p in (0, 1)]
+    story.write_chunk_plan(ChunkPlan(text_plan=ENGINE_TEXT_PLANS["chatterbox-turbo"], chunks=chunks))
+    render.StoryRenderer(story, story.render_settings()).render(RunawayThenFine(), chunks[:1], [None])
+
+    page = http.get("/story/alpha/output").text
+    stitched = http.post("/story/alpha/output/parts", data={"ranges": "1-1"}).text
+
+    assert 'data-first="2" data-last="2"' in page and 'data-first="1" data-last="1"' in page
+    assert re.search(r'1\. The Door\s*<span class="chip ready"[^>]*>ready · chunks 1-1<', page)
+    assert re.search(r'2\. Chapter 2\s*<span class="chip stale"[^>]*>1 of 1 not rendered<', page)
+    assert "Wrote part-1-1.mp3." in stitched and [p.name for p in views.parts_of(story)] == ["part-1-1.mp3"]
+
+
 # Catches pages answering errors with raw JSON, or the API answering with HTML.
 def test_errors_are_pages_for_the_browser_and_json_for_the_api(client, monkeypatch):
     http, _ = client
@@ -909,7 +931,7 @@ def test_a_glide_starts_on_one_line_and_is_ended_on_a_later_one(client):
     assert started.headers["HX-Refresh"] == "true"
     assert "♪ Holmes → glide starts" in line_of(open_glide, "p0s0") and "glide not ended" in line_of(open_glide, "p0s0")
     waiting = line_of(open_glide, "p2s0")
-    assert "♪ gliding from ¶ 0" in waiting and 'id="glide-end-p2s0"' in waiting and "♪ size 0.2<" in waiting
+    assert re.search(r'♪ gliding from <a href="/story/alpha/script\?at=0#line-p0s0"[^>]*>¶ 0</a>', waiting) and 'id="glide-end-p2s0"' in waiting and "♪ size 0.2<" in waiting
     assert re.search(r'id="glide-end-p2s0".*?<option value="size"[^>]*selected.*?name="strength"[^>]*value="0.2"', waiting, re.S)
     assert ended.headers["HX-Refresh"] == "true" and "glide not ended" not in closed
     assert re.search(r"♪ size 0.2→[\d.]+<", line_of(closed, "p0s0")) and re.search(r"♪ size [\d.]+→[\d.]+<", line_of(closed, "p2s0"))

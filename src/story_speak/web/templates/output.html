@@ -18,6 +18,30 @@
   <form id="stitch" hx-post="/story/{{ name|urlencode }}/output/parts" hx-target="#parts" hx-swap="outerHTML">
     <label class="grow">Chunks (1-{{ chunk_count }}) <input name="ranges" placeholder="e.g. 1-120; 121-240"></label>
     <button class="primary">Stitch</button>
+    {% if chapter_parts %}
+    <fieldset class="chapter-parts">
+      <legend>Or pick chapters to fill in their chunks</legend>
+      <div class="row">
+        {% for end in ("from", "to") %}
+        <label class="inline">{{ "Chapters" if end == "from" else "to" }}
+          <select data-chapter-end="{{ end }}" onchange="chapterChunks(this.form)">
+            {% for part in chapter_parts %}
+            <option value="{{ loop.index0 }}" data-first="{{ part.first or '' }}" data-last="{{ part.last or '' }}"
+              {{ 'selected' if (end == "to") == loop.last }}>{{ part.number }}. {{ part.title }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endfor %}
+      </div>
+      {% for part in chapter_parts %}
+      <div class="inline">{{ part.number }}. {{ part.title }}
+        {% if not part.count %}<span class="chip missing">no chunks</span>
+        {% elif part.unready %}<span class="chip stale" title="Render these chunks first">{{ part.unready }} of {{ part.count }} not rendered</span>
+        {% else %}<span class="chip ready" title="Every chunk has audio to stitch">ready · chunks {{ part.first }}-{{ part.last }}</span>{% endif %}
+      </div>
+      {% endfor %}
+    </fieldset>
+    {% endif %}
   </form>
   {% include "_parts.html" %}
 </section>

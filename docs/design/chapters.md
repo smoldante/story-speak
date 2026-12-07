@@ -111,7 +111,7 @@ through").
   - Re-chunk the chapter (`chunk --only <range>`).
   - Render what's not current in the chapter (`render --only <its outdated, missing and broken chunks>`).
   - Stitch the chapter as a part (the Output tab's Parts with the chapter's chunk range, so the file is named by its
-    chunk range like any part: `parts/story_11-19.mp3`).
+    chunk range like any part: `parts/part-11-19.mp3`).
   - Summarize again.
 
   A row shows a "working…" note for jobs that target its range, from the job's targets (as the lab does), not from the

@@ -261,7 +261,8 @@ how many questions are open. The tabs:
     goes to whoever goes by that name now. Closed questions are recorded as `settled`. `review` in the terminal does
     the same check before each question and skips the ones an earlier answer settled.
 - **Output:** a player for `story.mp3`, and Parts: chunk ranges like `1-120; 121-240` stitched into one file per
-  range in `parts/` (`story_1-120.mp3`), with the same pauses as `story.mp3`. No model; a range with a chunk that has
+  range in `parts/` (`part-1-120.mp3`), with the same pauses as `story.mp3`. Picking a range of chapters fills in their
+  chunks, and each chapter shows whether its chunks are ready. No model; a range with a chunk that has
   no current audio is refused, naming the chunks to render. Chunk numbers shift when the script changes, so stitch
   after the last chunk run.
 - **Denoise:** a story's audio is heard through ffmpeg's spectral denoiser (`afftdn`), which takes off the static
