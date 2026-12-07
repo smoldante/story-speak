@@ -105,6 +105,38 @@ def smooth_stutters(text: str) -> str:
     return _STUTTER_RE.sub(_smooth_stutter, _JAMMED_DOTS_RE.sub(r"\1 ", text))
 
 
+_CAPITALS_RE = re.compile(r"(?<![\w'’])[A-Z]+(?:['’][A-Z]+)?(?![\w'’])")
+_ROMAN_RE = re.compile(r"M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
+_SENTENCE_OPENERS = set(".!?…\"“‘([")
+_SHORT_WORDS = set("""
+    AM AN AS AT BE BY DO GO HE HI IF IN IS IT ME MY NO OF OH ON OR SO TO UP US WE YO
+    ACT ADD AGO AID AIR ALL AND ANY ARE ART ASK ATE AWE BAD BAG BED BET BIG BIT BOY BUT BUY CAN CAR CAT CRY CUT DAD DAY
+    DID DIE DOG DRY DUE EAT EGG END EYE FAR FAT FEW FIX FLY FOR FUN GET GOD GOT GUN GUY HAD HAS HAT HER HEY HID HIM HIS
+    HIT HOT HOW ICE ILL ITS JOB JOY KEY KID LAY LET LIE LOT LOW MAD MAN MAY MEN MOM MUM NAH NEW NOR NOT NOW ODD OFF OLD
+    ONE OUR OUT OWE OWN PAY PUT RAN RED RUN SAD SAT SAW SAY SEE SET SHE SHY SIR SIT SON SUN TEA TEN THE TIE TOO TOP TRY
+    TWO USE WAR WAS WAY WET WHO WHY WIN WON YEA YES YET YOU
+""".split())
+
+
+def _softened(match: re.Match) -> str:
+    word = match.group()
+    letters = re.sub(r"['’]", "", word)
+    if len(letters) < 2 or _ROMAN_RE.fullmatch(letters) or (len(letters) <= 3 and word == letters and word not in _SHORT_WORDS):
+        return word
+    lower = word.lower()
+    if lower.startswith(("i'", "i’")):
+        return "I" + lower[1:]
+    before = match.string[:match.start()].rstrip()
+    return lower.capitalize() if not before or before[-1] in _SENTENCE_OPENERS else lower
+
+
+# Lower-cases words written in capitals for stress or shouting ("BELIEVE", "WON'T", "COME BACK HERE"), which TTS may spell
+# out letter by letter; a word starting a sentence keeps its capital. Initialisms of up to three letters that aren't
+# everyday words (FBI, UN, OK), Roman numerals and "I" stay as written.
+def soften_capitals(text: str) -> str:
+    return _CAPITALS_RE.sub(_softened, text)
+
+
 _APPROX_TILDE_RE = re.compile(r"~\s*(?=\d)")
 _ENDING_TILDE_RE = re.compile(r"(?<=\w)~+(?=\s+[A-Z\"“]|\s*$)")
 _EMPHASIS_RE = re.compile(r"[~*]+")
@@ -184,8 +216,8 @@ def _fit(sentence: ChunkPart, max_chars: int) -> list[ChunkPart]:
 
 # Consecutive spoken spans with the same speaker, delivery and kind, as one sentence part per sentence; kind keeps a
 # first-person narrator's quoted lines apart from their narration. Event tags lead the span's first sentence, end tags
-# trail its last, and
-# sounds written into dialogue become tags before normalizing (NeMo reads "*sighs*" as "asterisk sighs asterisk").
+# trail its last, words in capitals for stress are lower-cased, and sounds written into dialogue become tags before
+# normalizing (NeMo reads "*sighs*" as "asterisk sighs asterisk").
 def _voice_runs(
     paragraph: AttributedParagraph, sentences: Callable[[str], list[str]]
 ) -> list[tuple[str, Delivery, SpanKind, list[ChunkPart]]]:
@@ -193,7 +225,8 @@ def _voice_runs(
     for span in paragraph.spans:
         if span.action == "drop":
             continue
-        spoken = sentences(smooth_stutters(sound_tags(span.text)) if span.kind == "dialogue" else span.text)
+        text = soften_capitals(span.text)
+        spoken = sentences(smooth_stutters(sound_tags(text)) if span.kind == "dialogue" else text)
         if not spoken:
             continue
         if span.tags:
