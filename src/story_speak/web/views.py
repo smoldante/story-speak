@@ -49,7 +49,7 @@ from story_speak.core.schema import (
     VoiceChange,
 )
 from story_speak.text.segment import split_paragraphs
-from story_speak.core.store import Story, StoryError, VoiceLab, slug
+from story_speak.core.store import Story, StoryError, VoiceLab, readable, slug
 from story_speak.runtime.story_jobs import chunking, rendering as render_jobs
 from story_speak.audio.voices import library_voices, resolve_voice, speaker_sampling, voice_library, voice_owner
 
@@ -63,7 +63,7 @@ TABS = ["chapters", "clean", "segments", "cast", "script", "chunks", "questions"
 
 
 def stories(work_root: Path) -> list[str]:
-    return sorted(p.name for p in work_root.iterdir() if p.is_dir()) if work_root.is_dir() else []
+    return sorted(p.name for p in work_root.iterdir() if p.is_dir() and readable(p)) if work_root.is_dir() else []
 
 
 # The story picker's entries as (name, label): each story, with its branches indented under it by title.

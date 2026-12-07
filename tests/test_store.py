@@ -204,3 +204,27 @@ def test_retired_question_kinds_are_dropped_without_a_warning(tmp_path: Path):
 
     assert [r.question.id for r in story.questions()] == ["narrator"]
     assert story.skipped == []
+
+
+# Catches an older checkout listing or opening a story saved in a newer format (or one whose format record is garbled),
+# where it could misread and overwrite it, or a story from before the format record being hidden.
+def test_stories_saved_in_a_newer_format_are_left_out_and_refuse_to_open(tmp_path: Path):
+    from story_speak.core.schema import BRANCHES, STORY_FORMAT, BranchInfo, BranchPoint
+    from story_speak.core.store import import_story, new_branch, story_named
+    from story_speak.web.views import stories
+
+    made = import_story(tmp_path, "made", "Text.")
+    (tmp_path / "older").mkdir()
+    for name, record in (("newer", '{"version": 2, "added": "later"}'), ("garbled", "[2]")):
+        (tmp_path / name).mkdir()
+        Story(tmp_path / name)._put_text(STORY_FORMAT, record)
+    info = BranchInfo(title="Ahead", after=BranchPoint(chapter_start=0, chapter_end=1))
+    new_branch(made.path(BRANCHES) / "current", info)
+    Story(new_branch(made.path(BRANCHES) / "ahead", info).root)._put_text(STORY_FORMAT, '{"version": 2}')
+
+    assert made.format_version() == 1 and Story(tmp_path / "older").format_version() == 1
+    assert stories(tmp_path) == ["made", "older"]
+    assert [b.name for b in made.branches()] == ["made~current"]
+    for name in ("newer", "garbled", "made~ahead"):
+        with pytest.raises(StoryError, match="saved by a newer story-speak"):
+            story_named(tmp_path, name)

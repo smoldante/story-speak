@@ -19,6 +19,7 @@ from story_speak.core.schema import (
     BRANCH_SEP,
     BRANCHES,
     SCENES,
+    STORY_FORMAT,
     BranchInfo,
     Scene,
     CAST,
@@ -124,6 +125,10 @@ ROW_KEYS: dict[str, RowKey] = {
     LAB_PREVIEW_LOG: lambda row: row["file"],
 }
 
+# The newest story format this code reads and writes. Raise it when stories change shape in a way older code would
+# misread; older checkouts then leave those stories alone.
+STORY_FORMAT_VERSION = 1
+
 
 # Creates a story's work folder from its raw text, which becomes original.txt for clean to read; never replaces a story.
 def import_story(work_root: Path, name: str, text: str, fix_encoding: bool = False) -> "Story":
@@ -135,6 +140,7 @@ def import_story(work_root: Path, name: str, text: str, fix_encoding: bool = Fal
     if story.work.exists():
         raise ValueError(f"A story named {story.name} already exists. Pick another name.")
     story.work.mkdir(parents=True)
+    story.write_format()
     story.write_original(ftfy.fix_text(text, uncurl_quotes=False) if fix_encoding else text)
     return story
 
@@ -574,7 +580,21 @@ class Story(RecordFolder):
 
     def branches(self) -> list["Branch"]:
         folder = self.path(BRANCHES)
-        return [Branch(p) for p in sorted(folder.iterdir()) if is_branch(p)] if folder.is_dir() else []
+        return [Branch(p) for p in sorted(folder.iterdir()) if is_branch(p) and readable(p)] if folder.is_dir() else []
+
+    # The format the story was saved in: 1 for stories from before the format record. The record is read loosely, as
+    # only {"version": n} is promised to stay; one that can't be read is None, which no version reads.
+    def format_version(self) -> int | None:
+        if not self.has(STORY_FORMAT):
+            return 1
+        try:
+            version = json.loads(self._text(STORY_FORMAT)).get("version")
+        except (ValueError, AttributeError):
+            return None
+        return version if isinstance(version, int) else None
+
+    def write_format(self):
+        self._put_text(STORY_FORMAT, json.dumps({"version": STORY_FORMAT_VERSION}))
 
     # The story at the top of the ancestry, whose cast every branch below it uses.
     @property
@@ -639,12 +659,23 @@ def is_branch(folder: Path) -> bool:
 # Starts a branch in a new folder; the folder must not exist yet.
 def new_branch(folder: Path, info: BranchInfo) -> "Branch":
     folder.mkdir(parents=True)
+    Story(folder).write_format()
     Story(folder)._put(BRANCH, info)
     return Branch(folder)
 
 
+# Whether this code reads the story in a folder: one saved in a newer format stays out of the lists and won't open, so
+# an older checkout can work on older stories without touching newer ones.
+def readable(folder: Path) -> bool:
+    version = Story(folder).format_version()
+    return version is not None and version <= STORY_FORMAT_VERSION
+
+
 # The story or branch in a work folder.
 def story_at(folder: Path) -> Story:
+    if not readable(folder):
+        raise StoryError(f"{folder.name} was saved by a newer story-speak than this one, which reads story formats up to "
+                         f"{STORY_FORMAT_VERSION}. Update story-speak to open it.")
     return Branch(folder) if is_branch(folder) else Story(folder)
 
 
