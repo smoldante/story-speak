@@ -1,0 +1,106 @@
+# Ingestion work
+
+Tracks the features from the [ingestion plan](ingestion-plan.md), in the order the plan builds them. Each feature names
+its spec and the check that says it's done. Each phase is usable on its own and leaves existing audio unchanged unless
+you opt in.
+
+Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [script lines](script-lines.md) ·
+[exchanges](exchanges.md) · [expressive script](expressive-script.md) · [speech cues](speech-cues.md) (on
+`feat/speech-cues`). Samples: `tests/samples/ingestion/`.
+
+## Done
+
+- [x] **Story format version.** `format.json` holds `{"version": n}`, and a story saved in a newer or unreadable
+  format is hidden and refuses to open (26c7dcc, on `main`).
+
+## Phase 0: measure
+
+- [x] **Golden ingest output.** `tests/test_samples.py` runs each sample through paragraph splitting, quote repair and
+  segment, and compares the result with `golden/<sample>.txt`. Rerun with `UPDATE_GOLDEN=1` to accept a change after
+  reading the diff.
+- [x] **Holmes speaker labels.** All 71 lines are labelled in `labels/holmes-untagged-exchanges.tsv`, the cast is in
+  `.cast.json` beside it, and `python -m story_speak.tools.score_attribution <sample> --work <new folder>` scores a
+  run. It needs llama. **Baseline (qwen3.5): 27 of 71 wrong.**
+  - In the Holmes and the King exchange, 15 of Holmes's bare lines go to the King. The run collapses onto one speaker
+    instead of alternating.
+  - In the Holmes and Miss Sutherland exchange, parity flips partway through, and 3 lines go to the narrator.
+  - The first line after the excerpt's scene break goes to the King, because no context names Holmes there.
+
+## Phase 1: lossy steps move to chunk
+
+- [x] **Stress capitals lower-cased at chunk.** `soften_capitals` lower-cases capitalised words in narration and
+  dialogue (`BELIEVE`, `WON'T`, `COME BACK HERE`), keeping a sentence's first capital. Initialisms of up to three letters
+  that aren't everyday words (FBI, UN, OK), Roman numerals and `I` stay as written. This also covers the todo item on
+  stories that SHOUT IN CAPITALS FOR A WHILE.
+- [x] **Units and feet/inches at chunk only.** `expand_units` already spells out feet/inch marks and m/g/s, which is
+  the only unit job the clean prompt does ("8'" → "8 feet"), so the prompt can drop it in phase 2.
+- [x] **Unchanged chunk text.** Run on the real stories; the differences were fine. `python -m story_speak.tools.chunk_diff [story …]` chunks each story's script again
+  and lists the paragraphs whose chunk text would change. It writes nothing, and it skips paragraphs that are already
+  stale. *Done when:* it's run on the real stories and every difference is understood. A difference means that
+  paragraph re-renders.
+
+## Phase 2: clean splits into ingest and copy-edit
+
+- [x] **Ingest step.** `cleanup.ingest` gives a script line its label and quoted speech, and any other paragraph its
+  repaired quotes, with no model. Clean uses it for every script line, and for every paragraph when copy-edit is off.
+  `Story.original_paragraphs()` is the one place the original is split: clean, chapter ranges, chapter suggestions and
+  summaries all read it.
+- [x] **Script-line detector** (`text/script_lines.py`). It handles:
+  - the colon, dash and block forms;
+  - inline labels in capitals followed by a period or a `[direction]` (Shaw);
+  - a label alone over its speech (Wilde), or over indented verse (Joyce);
+  - `(…)`, `[…]` and `_(…)_` directions, standing alone or opening a speech.
+
+  A run needs two lines and a speaker who speaks twice, and one prose paragraph between two lines stays in it. Known
+  non-speaker words are left out (Note, Chapter, Dear…). The script samples read as lines, and the prose samples split
+  exactly as before.
+- [x] **Script-line normaliser.** `ScriptLine.quoted()` → `Beth (quietly): "Hello"`, one paragraph per line.
+- [x] **Copy-edit as an option.** `CleanOptions.copy_edit` and `script_lines` default to how stories from before them
+  were cleaned (copy-edit on, script lines off), so existing stories keep their paragraphs. `import_story` writes
+  `NEW_STORY_CLEAN_OPTIONS` (copy-edit off, script lines on). The prompt no longer lower-cases capitals, shrinks
+  stretched spellings and stammers, or spells out feet and inches. It keeps quoting unmarked dialogue, since that isn't
+  lossy and machine-translated dash-dialogue needs it. Script lines never go to the model.
+- [ ] **Clean tab.** Done: the Copy-edit and Read script lines options. Still to do: a `script` chip on paragraphs in
+  a run, a run summary ("script lines ¶ 40–72: Beth, Tom"), and a per-run dismiss.
+
+## Phase 3: attribution rules and context
+
+- [ ] **Label rule.** A narration span that's only a label before dialogue gives that dialogue its speaker and is
+  dropped by rule. A parenthetical becomes the delivery hint.
+- [ ] **Cast seeded from labels.** A run's labels join "Characters found so far" before the first window, with no
+  quoted-line check.
+- [ ] **Exchange detection and anchors.** Runs of 3 or more bare lines, a lead-in, and these anchors: tags, action
+  beats, vocatives, open-quote pairs and hand edits.
+- [ ] **Alternation.** Two parties, turns assigned outward from the anchors, a parity check, review only between
+  anchors that disagree, and the model's per-line labels as a second opinion. *Done when:* the Holmes error count drops
+  against phase 0.
+- [ ] **Context builder v1.** One function gives "what's useful at paragraph N within this budget": the chapter blurb,
+  the lines before and after, and the exchange when there is one. Attribute uses it.
+
+## Phase 4: tools
+
+- [ ] **Tool interface.** Each tool finds matches, previews them, and applies them as pinned hand edits, scoped to a
+  paragraph, a range, a chapter or the whole story.
+- [ ] **Apply tool on the Paragraph page,** and over a range or chapter from the Clean and Chapters tabs.
+- [ ] **Copy-edit tool:** the model rewrite on demand.
+- [ ] **Script-lines tool:** treat a stretch as script, or stop treating it as script.
+- [ ] **Exchange tools on the Script tab:** the run bracket, Swap from here, and Not part of this exchange.
+- [ ] **Stutters tool:** `W W Where`, `Wh... wha... where` and `T Tom` become `w-w-where`, a form chunk already handles.
+- [ ] **Rushed asides tool:** hyphen-chains of 4 or more words become spaced words.
+- [ ] **Merge paragraphs tool** on the Clean tab, from todo.md, for when splitting gets it wrong.
+
+## Phase 5: script v2
+
+- [ ] **Markup parser and validator.** `<em>`, `<fast>`/`<slow>`, `<stutter n>`, `<stretch>` and `[sound]` parse into a
+  tree and print back, and unknown tags are refused with the known list.
+- [ ] **Recognisers in segment** for the default marks: stress, stutter, hyphen-chains and sounds.
+- [ ] **The `renders` map per engine,** with each chunk's dropped list, shown on Chunks and the Paragraph page.
+- [ ] **`manner`,** shared with speech cues. Attribute's reply carries it and picks `delivery` from it.
+- [ ] **Upgrade.** The `legacy` v1 reader and converter, a read-only banner on v1 stories, Upgrade with a `story.v1.db`
+  backup, and the chunk comparison before committing. `STORY_FORMAT_VERSION` becomes 2.
+
+## Phase 6: side indexes
+
+- [ ] **Scene state:** who's present, where, and who's talking to whom, folded from deltas, with pins.
+- [ ] **Timeline:** story time per paragraph, with flashback and dream frames as a stack.
+- [ ] **Context builder v2,** reading scene state and the timeline.
