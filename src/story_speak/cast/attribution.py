@@ -23,7 +23,7 @@ CONTEXT_PARAGRAPHS = 3
 CAST_SYSTEM = """You read fiction and list the characters who speak aloud.
 List only people who say something inside quotation marks in the excerpt. Skip anyone only talked about or remembered,
 places, objects, animals that don't talk, groups, unnamed people ("a guy"), and the first-person narrator ("I").
-One person per entry: never join names or things with "and".
+One person per entry: never join names or things with "and". List each person once, however many lines they have.
 - name: the fullest name the excerpt gives.
 - aliases: {aliases}
 - description: a few plain words on how they look, then a few on how they come across ("Tall, grey beard. Gruff, few
@@ -48,22 +48,26 @@ def strict_object(properties: dict) -> dict:
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
+# The cast pass's output. Every list and string has a ceiling, the loose style's well past what the prompt asks for,
+# so a model caught repeating itself (an alias list of "a letter writer", "a letter reader", ..., or one person listed
+# again for each of their lines) stops instead of running out of tokens mid-string.
 def cast_schema(list_limits: dict | None = None, name_limits: dict | None = None) -> dict:
-    alias = {"type": "string", **(name_limits or {})}
+    alias = {"type": "string", **(name_limits or {"maxLength": 80})}
     return strict_object(
         {
             "characters": {
                 "type": "array",
+                "maxItems": 20,
                 "items": strict_object(
                     {
-                        "name": {"type": "string"},
-                        "aliases": {"type": "array", "items": alias, **(list_limits or {})},
-                        "description": {"type": "string"},
-                        "line": {"type": "string"},
+                        "name": {"type": "string", "maxLength": 80},
+                        "aliases": {"type": "array", "items": alias, **(list_limits or {"maxItems": 10})},
+                        "description": {"type": "string", "maxLength": 500},
+                        "line": {"type": "string", "maxLength": 500},
                     }
                 ),
             },
-            "narrator_name": {"type": "string"},
+            "narrator_name": {"type": "string", "maxLength": 80},
         }
     )
 
@@ -121,7 +125,8 @@ def merge_cast(found: list[dict]) -> list[Character]:
         if not names:
             continue
         entry = merged.setdefault(names[0].lower(), Character(name=names[0], description=character["description"].strip(),
-                                                             found_in=character.get("paragraph")))
+                                                             found_in=character.get("paragraph"), found_line=character.get("line", "").strip(),
+                                                             found_window=character.get("window", [])))
         known = {entry.name.lower(), *(a.lower() for a in entry.aliases)}
         entry.aliases += [n for n in names[1:] if n.lower() not in known]
         entry.description = entry.description or character["description"].strip()
@@ -252,7 +257,7 @@ _SOUND_VERBS = {
 _SOUND_RE = re.compile(rf"\b(?:{'|'.join(_SOUND_VERBS)})\b")
 _WHO = r"(?P<who>[Ii]|[Hh]e|[Ss]he|[Tt]hey|[A-Z][a-z]+(?: [A-Z][a-z]+)?)"
 _OBJECT = r"(?:\s+(?:to\s+)?(?:me|him|her|them|us))?"
-_ADVERB = r"(?:\s+\w+ly)?"
+_ADVERB = r"(?:\s+(?:\w+ly|then|again|also|just|finally))?"
 _TRAIL = r"[\s,.:;!?—–-]*$"
 _LEAD = r"(?:(?:[A-Z][a-z]+,|[Tt]hen|[Aa]nd|[Ss]o|[Nn]ow|[Bb]ut|[Ff]inally|[Aa]t last),?\s+)*"
 _TAG_RE = re.compile(rf"^{_LEAD}{_WHO}{_ADVERB}\s+{SPEECH_VERBS}{_OBJECT}{_ADVERB}{_TRAIL}")
@@ -374,7 +379,8 @@ def attribution_rules(
         targets = _attributed_dialogue(spans, index)
         speaker = _speaker_of(match.group("who"), lookup)
         sound = _SOUND_RE.search(match.string) if tag and not head else None
-        if not targets and speaker and sound:
+        taken = bool(targets) and all(speakers.get(t, speaker) != speaker for t in targets)
+        if speaker and sound and (not targets or taken):
             who = _speaker_for_pronoun(NARRATOR, lookup) if speaker == PRONOUN else speaker
             actions[span.id] = ("rewrite", "")
             sounds[span.id] = {"speaker": who, "text": "", "tags": [_SOUND_VERBS[sound.group()]], "needs_review": who == UNKNOWN}

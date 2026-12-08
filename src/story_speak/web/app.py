@@ -53,7 +53,9 @@ from story_speak.core.schema import (
 )
 from story_speak.tools import playground as playground_steps
 from story_speak.cast.carry_over import carry_script
-from story_speak.cast.script_edits import answer_suggestion, edit_segment, edit_span, is_speech, not_speech, reassign_lines, resplit, set_sound, set_speaker
+from story_speak.cast.script_edits import (
+    answer_suggestion, edit_segment, edit_span, is_speech, not_speech, reassign_lines, resplit, set_sound, set_speaker, sound_line,
+)
 from story_speak.web.server import open_story, profiler, root, runner, services, settings
 from story_speak.runtime.services import BIND_HOST_ENV, SERVICES, ServiceBusy
 from story_speak.core.settings import SETTINGS_PATH, save_settings, settings_from_form, settings_problems
@@ -67,6 +69,9 @@ from story_speak.audio.voices import library_voices, voice_library, voice_named_
 HERE = Path(__file__).resolve().parent
 SHUTDOWN_GRACE_SECONDS = 1
 PASS_NAMES = [p.name for p in PASSES if p.on_run_page]
+PASS_SERVICES = {p.name: p.service for p in PASSES if p.service}
+SERVICE_LABELS = {"llama": "llama", "writer": "writer", "chatterbox": "TTS (chatterbox)"}
+assert set(SERVICE_LABELS) == set(SERVICES), "Give every service in services.SERVICES a label in SERVICE_LABELS."
 FRESH_PASSES = {"clean", "cast", "attribute", "chunk"}
 TAB_PASSES = {"clean": "clean", "segments": "segment", "cast": "cast", "script": "attribute", "chunks": "chunk", "output": "render"}
 ERROR_TITLES = {400: "Bad request", 404: "Not found", 409: "Conflict", 422: "Missing or bad values", 500: "Something broke"}
@@ -165,6 +170,7 @@ templates.env.globals.update(
     story_picker=lambda: views.story_picker(root()), branch_header=branch_header, duration=views.duration,
     media_url=media_url, static_url=static_url, preview_lines=lab_views.PREVIEW_LINES, speaker_color=speaker_color, deliveries=DELIVERIES, event_tags=EVENT_TAGS, glides=GLIDES, tabs=views.TABS,
     passes=PASS_NAMES, fresh_passes=FRESH_PASSES, tab_passes=TAB_PASSES, confidence_threshold=SPEAKER_CONFIDENCE,
+    pass_services=PASS_SERVICES, service_labels=SERVICE_LABELS,
     built_in=views.BUILT_IN, same_voice=views.SAME_VOICE, narrator=NARRATOR, unknown=UNKNOWN, max_pause=MAX_PAUSE_SECONDS,
 )
 templates.env.filters["qs"] = query_string
@@ -517,6 +523,7 @@ def save_speaker(
     request: Request, name: str, speaker: str, voice: str = Form(...), names: str = Form(""), description: str = Form(""),
     temperature: str = Form(""), top_p: str = Form(""), top_k: str = Form(""), repetition_penalty: str = Form(""),
     dialogue_voice: str = Form(views.SAME_VOICE), base_effect: str = Form(NO_EFFECT), base_strength: float = Form(0),
+    narration_effect: str = Form(NO_EFFECT), narration_strength: float = Form(0),
 ):
     story = open_story(name)
     try:
@@ -524,7 +531,8 @@ def save_speaker(
         voice_choice = None if voice == views.BUILT_IN else voice
         speaking_choice = None if dialogue_voice == views.SAME_VOICE else dialogue_voice
         story.write_cast(update_speaker(story.cast(), speaker, voice_choice, names, description, sampling, speaking_choice,
-                                        base_effect, base_strength))
+                                        base_effect, base_strength, narration_effect=narration_effect,
+                                        narration_strength=narration_strength))
         note = ("ok", f"Saved {speaker}. Voice and sampling changes show up as outdated chunks to re-render.")
     except ValueError as e:
         note = ("error", str(e))
@@ -821,6 +829,12 @@ def save_suggestion_answer(request: Request, name: str, span_id: str, take: str 
 
 
 # Sets, changes or clears ("" tag) the sound before or after one line.
+# Makes a narration line a character's sound in their voice, changes the sound, or with no sound reads it again.
+@app.post("/story/{name}/script/{span_id}/sound-line", response_class=HTMLResponse)
+def save_sound_line(request: Request, name: str, span_id: str, speaker: str = Form(""), tag: str = Form("")):
+    return save_line_edit(request, name, span_id, lambda row: sound_line(row, span_id, speaker, tag))
+
+
 @app.post("/story/{name}/script/{span_id}/sound", response_class=HTMLResponse)
 def save_sound(request: Request, name: str, span_id: str, side: str = Form(...), tag: str = Form("")):
     return save_line_edit(request, name, span_id, lambda row: set_sound(row, span_id, side, tag))
@@ -897,6 +911,36 @@ def segment_row(story: Story, name: str, paragraph: int) -> SegmentedParagraph:
     if row is None:
         raise HTTPException(404, f"No paragraph {paragraph} in {name}. Run segment first.")
     return row
+
+
+# One segment paragraph's records as stored now, for its {} modal: segment's split, then your hand edit if it has one.
+@app.get("/story/{name}/paragraphs/{paragraph}/raw", response_class=HTMLResponse)
+def segment_raw(request: Request, name: str, paragraph: int):
+    story = open_story(name)
+    edit = story.segment_edits().get(paragraph)
+    records = [(f"Segment, paragraph {paragraph}", segment_row(story, name, paragraph))]
+    records += [("Your edit, which attribute reads instead", edit)] if edit else []
+    return render_page(request, "_raw_records.html", records=records)
+
+
+# One paragraph's script record as stored now, for its {} modal, so edits made since the page loaded show.
+@app.get("/story/{name}/script/{paragraph}/raw", response_class=HTMLResponse)
+def script_raw(request: Request, name: str, paragraph: int):
+    row = next((r for r in open_story(name).attributed() if r.paragraph == paragraph), None)
+    if row is None:
+        raise HTTPException(404, f"No script for paragraph {paragraph} in {name}. Run attribute first.")
+    return render_page(request, "_raw_records.html", records=[(f"Script, paragraph {paragraph}", row)])
+
+
+# Where the cast pass found a character, for the "found in" modal on their card: the cleaned text it read, as stored
+# now, with their names, the line it quoted and the paragraph that line matched marked.
+@app.get("/story/{name}/cast/{speaker}/found", response_class=HTMLResponse)
+def cast_found(request: Request, name: str, speaker: str):
+    story = open_story(name)
+    character = next((c for c in story.cast().characters if c.name == speaker), None)
+    if character is None or character.found_in is None:
+        raise HTTPException(404, f"{speaker} has no paragraph the cast pass found them in. Run cast again to find one.")
+    return render_page(request, "_cast_found.html", name=name, **views.cast_found(story, character))
 
 
 def paragraph_card(request: Request, story: Story, name: str, paragraph: int, note=None, editing: str = "") -> HTMLResponse:
@@ -1455,10 +1499,6 @@ def stop(request: Request, job_id: int):
 def services_page(request: Request, story: str = ""):
     return render_page(request, "services.html", name=story or None,
                        services=[service_view(name) for name in SERVICES])
-
-
-SERVICE_LABELS = {"llama": "llama", "writer": "writer", "chatterbox": "TTS (chatterbox)"}
-assert set(SERVICE_LABELS) == set(SERVICES), "Give every service in services.SERVICES a label in SERVICE_LABELS."
 
 
 # The nav's Services chip: an icon for each service that's up or starting, polled by base.html.

@@ -13,3 +13,6 @@
   "settings":'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
 } %}
 {% macro icon(name) %}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">{{ glyphs[name]|safe }}</svg>{% endmacro %}
+{# Marks a button that needs a model service running, in that service's color; dimmed while it's down (app.js). #}
+{% macro needs(service) %}{% if service %}<span class="needs {{ service }}" role="img" aria-label="needs {{ service_labels[service] }}"
+  title="Needs {{ service_labels[service] }} running; start it on the Services tab">{{ icon(service) }}</span>{% endif %}{% endmacro %}

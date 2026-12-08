@@ -5,14 +5,14 @@
       {% if row.reattribute %}<span class="badge warn" title="a speaker it named was deleted; the next attribute run redoes it">to attribute again</span>{% endif %}
       {% if row.paragraph in next_review|default({}) %}<a href="?{{ {'at': next_review[row.paragraph], 'chapter': chapter, 'show': show}|qs }}" title="The next paragraph with something to review">next to review ▶</a>{% endif %}
     </div>
-    <button class="icon" title="Attribute this paragraph" hx-post="/story/{{ name|urlencode }}/reattribute"
+    <button class="icon tone llama" title="Attribute this paragraph; needs llama running" hx-post="/story/{{ name|urlencode }}/reattribute"
             hx-vals='{"paragraphs": "{{ row.paragraph }}"}' hx-target="#script-note-{{ row.paragraph }}" hx-swap="innerHTML">↻</button>
     <button class="small" hx-post="/story/{{ name|urlencode }}/chunks/rechunk" hx-vals='{"paragraph": "{{ row.paragraph }}"}'
             hx-target="#script-note-{{ row.paragraph }}" hx-swap="innerHTML"
             title="Splits and normalizes this paragraph's script into chunks again, even if it hasn't changed. No model; its audio shows as outdated if the text changed.">Re-chunk</button>
     {{ raw_view("raw-script-" ~ row.paragraph,
                 "The paragraph's script record as stored: each span's source and spoken text, speaker, delivery, tags, action and review flag",
-                [("Script, paragraph " ~ row.paragraph, row)]) }}
+                "/story/" ~ name|urlencode ~ "/script/" ~ row.paragraph ~ "/raw") }}
     {{ playground_link(name, {"paragraphs": row.paragraph}) }}
     <span id="script-note-{{ row.paragraph }}"></span>
   </div>

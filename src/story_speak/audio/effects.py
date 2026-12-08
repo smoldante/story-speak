@@ -188,36 +188,38 @@ def scaled(step: EffectStep, strength: float) -> dict[str, float]:
 # empty when nothing in it does anything at that strength. tag prefixes its filtergraph labels, so a second effect
 # layered after it in one chain doesn't reuse them.
 def effect_filters(effect: VoiceEffect, strength: float, tag: str = "") -> str:
-    filters = [TRANSFORMS[s.transform].build(scaled(s, strength), f"{tag}{n}") for n, s in enumerate(effect.steps)]
+    filters = [TRANSFORMS[s.transform].build(scaled(s, s.at(strength)), f"{tag}{n}") for n, s in enumerate(effect.steps)]
     filters = [f for f in filters if f]
     return ",".join([*filters, LIMITER]) if filters else ""
 
 
 # The chain and its command schedule for an effect gliding from strength start to end across seconds of audio at
-# rate: a filter that takes commands is moved along the glide every GLIDE_TICK; any other step runs at whichever end is
-# stronger, blended in with the dry signal by how far along the glide is. The schedule is in the source's time, so a
-# tempo step stretching the audio doesn't put the rest of the glide out of step with the words.
+# rate, each step at its own strength along the way: a filter that takes commands is moved along the glide every
+# GLIDE_TICK; any other step runs at whichever end is stronger for it, blended in with the dry signal by how far along
+# it is. The schedule is in the source's time, so a tempo step stretching the audio doesn't put the rest of the glide
+# out of step with the words.
 def glide_filters(effect: VoiceEffect, start: float, end: float, seconds: float, rate: int) -> tuple[str, str]:
-    strongest = end if abs(end) >= abs(start) else start
     filters, moving = [], []
     for n, s in enumerate(effect.steps):
         spec = TRANSFORMS[s.transform]
         if spec.live:
-            live = spec.live(scaled(s, start), rate)
+            live = spec.live(scaled(s, s.at(start)), rate)
             name = f"{live.filter}@glide{n}"
             settings = ":".join([*([live.fixed] if live.fixed else []), *(f"{k}={v:.6g}" for k, v in live.moving.items())])
             filters.append(f"{name}={settings}")
             moving.append(lambda strength, s=s, spec=spec, name=name: {
-                (name, k): v for k, v in spec.live(scaled(s, strength), rate).moving.items()})
+                (name, k): v for k, v in spec.live(scaled(s, s.at(strength)), rate).moving.items()})
             continue
-        wet = spec.build(scaled(s, strongest), str(n))
+        strongest = max(s.at(start), s.at(end), key=abs)
+        wet = spec.build(scaled(s, strongest), str(n)) if strongest else ""
         if not wet:
             continue
         filters.append(f"asplit[dry_glide{n}][wet_glide{n}];[wet_glide{n}]{wet},volume@wet_glide{n}=volume=0[blend_wet{n}];"
                        f"[dry_glide{n}]volume@dry_glide{n}=volume=1[blend_dry{n}];"
                        f"[blend_dry{n}][blend_wet{n}]amix=inputs=2:duration=first:normalize=0")
-        moving.append(lambda strength, n=n: {(f"volume@wet_glide{n}", "volume"): min(1.0, max(0.0, strength / strongest)),
-                                             (f"volume@dry_glide{n}", "volume"): 1 - min(1.0, max(0.0, strength / strongest))})
+        moving.append(lambda strength, n=n, s=s, strongest=strongest: {
+            (f"volume@wet_glide{n}", "volume"): min(1.0, max(0.0, s.at(strength) / strongest)),
+            (f"volume@dry_glide{n}", "volume"): 1 - min(1.0, max(0.0, s.at(strength) / strongest))})
     if not filters:
         return "", ""
     ticks = math.ceil(seconds / GLIDE_TICK)
@@ -230,10 +232,14 @@ def glide_filters(effect: VoiceEffect, start: float, end: float, seconds: float,
     return ",".join([*filters, LIMITER]), "\n".join(schedule)
 
 
-# Each problem names the step and the fix; an empty list means the effect is usable.
-def effect_problems(effect: VoiceEffect) -> list[str]:
+# Each problem names the step and the fix; an empty list means the effect is usable. A stack step is checked against
+# library: the effect it names has to be there and mustn't stack this one back.
+def effect_problems(effect: VoiceEffect, library: EffectLibrary) -> list[str]:
     problems = []
     for n, s in enumerate(effect.steps, 1):
+        if s.transform == "stack":
+            problems += [f"Step {n} stacks {problem}" for problem in _stack_problems(library, s.effect, [effect.name])]
+            continue
         params = TRANSFORMS[s.transform].params
         for name in s.params.keys() - params.keys():
             problems.append(f"Step {n} ({TRANSFORMS[s.transform].label}) has no setting {name}. It takes {', '.join(params)}.")
@@ -243,6 +249,43 @@ def effect_problems(effect: VoiceEffect) -> list[str]:
                 problems.append(f"Step {n} ({TRANSFORMS[s.transform].label}): {param.label} goes from {param.low:g} to "
                                 f"{param.high:g}{param.unit and ' ' + param.unit}, not {value:g}.")
     return problems
+
+
+# What's wrong with stacking the effect named name inside the chain of effects within: missing, or stacking one of them.
+def _stack_problems(library: EffectLibrary, name: str, within: list[str]) -> list[str]:
+    if not name:
+        return ["no effect. Pick one from the list."]
+    if name in within:
+        return [f"{' → '.join([*within[1:], name])}, a loop back to {within[0]}. Pick an effect that doesn't stack {within[0]}."]
+    found = effect_named(library, name)
+    if found is None:
+        return [f"{name}, which isn't in the library. Pick one from the list."]
+    return [problem for s in found.steps if s.transform == "stack" for problem in _stack_problems(library, s.effect, [*within, name])]
+
+
+# The effect with every stack step replaced by the steps of the effect it names, run at the stack step's strength:
+# follows and base compose, so a stacked step at base b, follows f under a stack step at base B, follows F runs at
+# b + f × (B + F × strength). Raises ValueError for a stack that's missing or loops.
+def flattened(library: EffectLibrary, effect: VoiceEffect) -> VoiceEffect:
+    problems = effect_problems(effect, library)
+    if problems:
+        raise ValueError(" ".join(problems))
+    steps = []
+    for s in effect.steps:
+        if s.transform != "stack":
+            steps.append(s)
+            continue
+        stacked = effect_named(library, s.effect)
+        if stacked is None:
+            raise ValueError(f"No effect called {s.effect}. Pick one from the list.")
+        inner = flattened(library, stacked)
+        steps += [i.model_copy(update={"follows": i.follows * s.follows, "base": i.base + i.follows * s.base}) for i in inner.steps]
+    return effect.model_copy(update={"steps": steps})
+
+
+# The effects in library that stack the effect named name.
+def stacked_in(library: EffectLibrary, name: str) -> list[str]:
+    return [e.name for e in library.effects if e.name != name and any(s.transform == "stack" and s.effect == name for s in e.steps)]
 
 
 # The range an effect's strength runs over: 0 (or -max for a signed effect) to its max strength.
@@ -282,13 +325,17 @@ def effect_named(library: EffectLibrary, name: str) -> VoiceEffect | None:
 # Saves effect in place of the one named replacing (a new effect when that's empty), refusing a name another effect
 # has or a chain with a bad setting.
 def save_effect(library: EffectLibrary, effect: VoiceEffect, replacing: str = "") -> EffectLibrary:
-    problems = effect_problems(effect)
+    problems = effect_problems(effect, library)
     if problems:
         raise ValueError(" ".join(problems))
     if effect.name != replacing and effect_named(library, effect.name):
         raise ValueError(f"There's already an effect called {effect.name}. Pick another name.")
     if replacing and not effect_named(library, replacing):
         raise ValueError(f"No effect called {replacing}. Refresh the Effects page.")
+    stackers = stacked_in(library, replacing) if replacing and effect.name != replacing else []
+    if stackers:
+        raise ValueError(f"{', '.join(stackers)} stack{'s' if len(stackers) == 1 else ''} {replacing}, so it can't be renamed. "
+                         "Save it under its name, or make a copy with the new name.")
     effects = [effect if e.name == replacing else e for e in library.effects] if replacing else [*library.effects, effect]
     return library.model_copy(update={"effects": effects})
 
@@ -296,13 +343,19 @@ def save_effect(library: EffectLibrary, effect: VoiceEffect, replacing: str = ""
 def delete_effect(library: EffectLibrary, name: str) -> EffectLibrary:
     if not effect_named(library, name):
         raise ValueError(f"No effect called {name}. Refresh the Effects page.")
+    stackers = stacked_in(library, name)
+    if stackers:
+        raise ValueError(f"{', '.join(stackers)} stack{'s' if len(stackers) == 1 else ''} {name}. Remove it from them first.")
     return library.model_copy(update={"effects": [e for e in library.effects if e.name != name]})
 
 
-# What a voice change or base effect sounds like with the library's current chain; None for no effect, no strength, or
-# an effect no longer in the library.
+# What a voice change or base effect sounds like with the library's current chain, stacked effects spelled out; None
+# for no effect, no strength, or an effect no longer in the library or stacking one that isn't.
 def heard_effect(library: EffectLibrary, name: str, strength: float) -> HeardEffect | None:
     effect = effect_named(library, name) if name else None
     if effect is None or not strength:
         return None
-    return HeardEffect(effect=effect, strength=strength)
+    try:
+        return HeardEffect(effect=flattened(library, effect), strength=strength)
+    except ValueError:
+        return None

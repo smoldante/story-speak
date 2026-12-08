@@ -161,10 +161,13 @@ class Character(Record):
     base_strength: float = Field(default=0, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-f]{6}$", exclude_if=lambda color: color is None)
     found_in: int | None = Field(default=None, exclude_if=lambda paragraph: paragraph is None)
+    found_line: str = Field(default="", exclude_if=lambda line: not line)
+    found_window: list[int] = Field(default=[], exclude_if=lambda window: not window)
 
 
-# A first-person narrator can speak their quoted lines in dialogue_voice; None speaks them in the narration voice.
-# base_effect, like every narrator effect, only reaches the lines they speak.
+# The narrator's narration (voice, narration_effect) and speaking (dialogue_voice, base_effect) are set apart: a
+# first-person narrator's quoted lines take dialogue_voice, None meaning the narration voice, and base_effect and their
+# ♪ voice changes only reach those lines. Narration is heard through narration_effect alone.
 class Narrator(Record):
     names: list[str] = []
     description: str = ""
@@ -173,6 +176,8 @@ class Narrator(Record):
     sampling: SamplingOverride = SamplingOverride()
     base_effect: str = NO_EFFECT
     base_strength: float = Field(default=0, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
+    narration_effect: str = NO_EFFECT
+    narration_strength: float = Field(default=0, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
 
 
 # voice_library is relative to the story's work folder, so a story and its voices can move together.
@@ -243,9 +248,19 @@ class Chunk(Record):
 
 # One audio transform in an effect's chain, with each parameter's value at full strength (audio.effects.TRANSFORMS
 # names the parameters, their ranges and which ones strength scales).
+# One step of an effect, run at base + follows × the effect's strength: follows 0 with a base is a fixed change, the
+# default (follows 1, base 0) scales with strength. A stack step runs the whole effect named in effect, its steps' own
+# follows and base applied on top of this step's.
 class EffectStep(Record):
-    transform: Transform
+    transform: Transform | Literal["stack"]
     params: dict[str, float] = {}
+    follows: float = Field(default=1, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
+    base: float = Field(default=0, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
+    effect: str = Field(default="", exclude_if=lambda effect: not effect)
+
+    # The strength this step runs at when its effect is at strength.
+    def at(self, strength: float) -> float:
+        return self.base + self.follows * strength
 
 
 # A named voice effect: an ordered chain of transforms that strength scales from nothing (0) to as written (1), and on

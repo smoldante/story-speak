@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import toolbar, search_box %}
+{% from "_macros.html" import toolbar, search_box %}{% from "_icons.html" import needs %}
 {% block content %}
 <div class="columns">
   <section class="card">
@@ -20,7 +20,7 @@
       <label class="inline">continuity <select name="continuity"><option>rolling</option><option>fixed</option></select></label>
       <label class="inline retry-override" title="Retries are off for this story; tick to give these chunks up to three takes anyway">
         <input type="checkbox" name="retry" value="1"> with retries</label>
-      <button class="primary" id="rerender-button" data-noun="chunk">Render {{ stale_count }} chunk{{ "s" if stale_count != 1 }}</button>
+      <button class="primary" id="rerender-button" data-noun="chunk">{{ needs("chatterbox") }}<span class="label">Render {{ stale_count }} chunk{{ "s" if stale_count != 1 }}</span></button>
     </form>
     <form id="render-options" hx-post="/story/{{ name|urlencode }}/render-options" hx-trigger="change" hx-target="#chunk-note" hx-swap="innerHTML">
       <label class="inline"><input type="checkbox" name="retry" value="1" {{ 'checked' if retry }}> Retry a take with a problem

@@ -1,4 +1,4 @@
-{% from "_macros.html" import note_line, tally_line %}
+{% from "_macros.html" import note_line, tally_line %}{% from "_icons.html" import needs %}
 {% macro chapter_card(row) %}{% set r = row.range %}{% set base = "/story/" ~ name|urlencode ~ "/chapters" %}
 <section class="card chapter" id="chapter-{{ r.start }}" data-filter="{{ row.filters }}">
   <div class="row">
@@ -52,16 +52,16 @@
   {% endif %}
   <div class="row">
     <button class="small" hx-post="{{ base }}/{{ r.number }}/attribute" hx-target="next .note-slot" hx-swap="innerHTML"
-            hx-confirm="Attribute {{ r.title }} again? Hand edits to its lines are replaced.">Re-attribute</button>
+            hx-confirm="Attribute {{ r.title }} again? Hand edits to its lines are replaced.">{{ needs("llama") }}Re-attribute</button>
     <button class="small" hx-post="{{ base }}/{{ r.number }}/chunk" hx-target="next .note-slot" hx-swap="innerHTML"
             title="Splits and normalizes this chapter's script into chunks again. No model.">Re-chunk</button>
     {% if row.not_current %}<button class="small" hx-post="{{ base }}/{{ r.number }}/render" hx-target="next .note-slot" hx-swap="innerHTML"
-            title="Renders chunks {{ row.not_current }} as fresh takes; Chatterbox has to be running">Render what's not current</button>{% endif %}
+            title="Renders chunks {{ row.not_current }} as fresh takes; Chatterbox has to be running">{{ needs("chatterbox") }}Render what's not current</button>{% endif %}
     {% if row.chunks %}<button class="small" hx-post="{{ base }}/{{ r.number }}/stitch" hx-target="next .note-slot" hx-swap="innerHTML"
             title="Stitches chunks {{ row.chunks }} into their own mp3 under parts/">Stitch as a part</button>{% endif %}
     {% if row.summarizable %}<button class="small" hx-post="{{ base }}/{{ r.number }}/summarize" hx-target="next .note-slot" hx-swap="innerHTML"
             {% if row.summary and row.summary.edited %}hx-confirm="Summarize {{ r.title }} again? Your edits to its summary are replaced."{% endif %}
-            title="Writes this chapter's description and story beats from its script; llama has to be running">{{ "Summarize again" if row.summary else "Summarize" }}</button>
+            title="Writes this chapter's description and story beats from its script; llama has to be running">{{ needs("llama") }}{{ "Summarize again" if row.summary else "Summarize" }}</button>
     {% else %}<span class="muted" title="A summary is written from the script">summarize once every paragraph is attributed</span>{% endif %}
     <span class="note-slot"></span>
   </div>
@@ -89,9 +89,9 @@
       <button title="Finds break marks (***, ---) and heading lines (Chapter 3). No model.">Suggest from breaks and headings</button>
     </form>
     <button hx-post="/story/{{ name|urlencode }}/run/chapters" hx-target="next .note-slot" hx-swap="innerHTML"
-            title="llama reads the cleaned text and proposes where scenes change, with a title for each. Nothing changes until you accept them.">Find chapters with llama</button>
+            title="llama reads the cleaned text and proposes where scenes change, with a title for each. Nothing changes until you accept them.">{{ needs("llama") }}Find chapters with llama</button>
     <button hx-post="/story/{{ name|urlencode }}/run/summarize" hx-target="next .note-slot" hx-swap="innerHTML"
-            title="Writes the story beats of every attributed chapter without a current summary, in order; llama has to be running">Summarize what's out of date</button>
+            title="Writes the story beats of every attributed chapter without a current summary, in order; llama has to be running">{{ needs("llama") }}Summarize what's out of date</button>
     <span class="note-slot"></span>
   </div>
   {% if note %}<p>{{ note_line(note) }}</p>{% endif %}

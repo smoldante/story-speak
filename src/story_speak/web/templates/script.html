@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "_macros.html" import toolbar, pager, empty, search_box, chapter_divider, show_chip, carry_button %}
+{% from "_macros.html" import toolbar, pager, empty, search_box, chapter_divider, show_chip, carry_button %}{% from "_icons.html" import needs %}
 {% block content %}
 {{ toolbar(name, "attribute") }}
 <form class="toolbar" id="reattribute" hx-post="/story/{{ name|urlencode }}/reattribute" hx-target="#reattribute-note" hx-swap="innerHTML">
   <label class="grow">Paragraphs to attribute (filled with every paragraph whose text changed since it was attributed)
     <input name="paragraphs" value="{{ unattributed }}" placeholder="e.g. 3, 9-12">
   </label>
-  <button class="primary">Attribute these paragraphs</button>
+  <button class="primary">{{ needs("llama") }}Attribute these paragraphs</button>
   {% if unattributed %}{{ carry_button(name, "#reattribute-note") }}{% endif %}
 </form>
 <div id="reattribute-note"></div>

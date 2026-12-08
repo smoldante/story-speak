@@ -250,6 +250,32 @@ def clean_rows(story: Story, query: str) -> list[CleanedParagraph]:
     return [r for r in story.cleaned() if matches(query, r.original, *r.cleaned)]
 
 
+FOUND_AROUND = 2
+
+
+# What the cast pass read when it found a character: the cleaned paragraphs of its window (or, for a cast made before
+# windows were kept, the paragraph it matched and FOUND_AROUND either side), each cut into (text, mark) pieces, mark
+# "name" for any of the character's names and "line" for the line the model quoted, "" otherwise.
+def cast_found(story: Story, character: Character) -> dict:
+    paragraph = character.found_in if character.found_in is not None else -1
+    first, last = character.found_window or [paragraph - FOUND_AROUND, paragraph + FOUND_AROUND]
+    marks = {name.lower(): "name" for name in [character.name, *character.aliases] if name.strip()}
+    if character.found_line:
+        marks[character.found_line.lower()] = "line"
+    found = re.compile("|".join(rf"(?<!\w){re.escape(m)}(?!\w)" for m in sorted(marks, key=len, reverse=True)), re.IGNORECASE)
+    rows = []
+    for row in story.cleaned():
+        if first <= row.paragraph <= last:
+            text = "\n\n".join(t for t in row.cleaned if t.strip())
+            pieces, at = [], 0
+            for match in found.finditer(text) if marks else []:
+                pieces += [(text[at:match.start()], ""), (match.group(), marks[match.group().lower()])]
+                at = match.end()
+            rows.append({"paragraph": row.paragraph, "found": row.paragraph == paragraph, "pieces": [*pieces, (text[at:], "")]})
+    return {"character": character, "first": first, "last": last, "windowed": bool(character.found_window), "rows": rows,
+            "named": any(mark == "name" for row in rows for _, mark in row["pieces"])}
+
+
 # The cleaned text just before and after each of these paragraphs, for reviewing a flagged one in its place.
 def clean_neighbours(story: Story, paragraphs: list[int]) -> dict[int, tuple[str, str]]:
     text = {r.paragraph: " ".join(r.cleaned) for r in story.cleaned()}
@@ -698,8 +724,12 @@ def speaker_card(story: Story, cast: Cast, speaker: str, chunks: list[Chunk], wh
     effects = load_library()
     voices, profiles = _library_choices(library)
     base = effect_named(effects, entry.base_effect) if entry.base_effect and entry.base_strength else None
+    narration_effect, narration_strength = (entry.narration_effect, entry.narration_strength) if isinstance(entry, Narrator) else ("", 0)
+    narration = effect_named(effects, narration_effect) if narration_effect and narration_strength else None
     return {
         "clip_effect": {"name": base.name, "strength": entry.base_strength} if base else None,
+        "narration_clip_effect": {"name": narration.name, "strength": narration_strength} if narration else None,
+        "narration_effect": narration_effect, "narration_strength": narration_strength,
         "name": speaker, "narrator": narrator, "voice": entry.voice or BUILT_IN,
         "dialogue_voice": speaking_voice or SAME_VOICE,
         "names": ", ".join(names), "description": entry.description, "base_effect": entry.base_effect,

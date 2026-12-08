@@ -1,4 +1,4 @@
-{% from "_macros.html" import speaker_card, note_line %}
+{% from "_macros.html" import speaker_card, note_line %}{% from "_icons.html" import needs %}
 {% if note is defined %}<p>{{ note_line(note) }}</p>{% endif %}
 {# While a description is being written, the cards redraw as the job moves on; the redraw that finds none waiting drops this. #}
 {% if describing %}<div id="describing" hidden hx-get="/story/{{ name|urlencode }}/cast-list" hx-target="#cast-list" hx-swap="innerHTML"
@@ -11,7 +11,7 @@
     from the cast as it is now; llama has to be running. Later leaves them marked, and the next attribute run does them.</p>
   <form id="reattribute-deleted" hx-post="/story/{{ name|urlencode }}/reattribute" hx-vals='{"paragraphs": "{{ reattribute }}"}'
         hx-target="#reattribute-note" hx-swap="innerHTML" hx-on::after-request="this.closest('dialog').close()">
-    <button class="primary">Attribute now</button>
+    <button class="primary">{{ needs("llama") }}Attribute now</button>
     <button type="button" onclick="this.closest('dialog').close()">Later</button>
   </form>
 </dialog>

@@ -8,7 +8,7 @@ from story_speak.audio.effects import (
     strength_problem,
 )
 from story_speak.audio.processing import treated, trim
-from story_speak.audio.voice_changes import base_change, projected_effects
+from story_speak.audio.voice_changes import NARRATION_BASE, base_change, projected_effects
 from story_speak.core.glides import ended_glides
 from story_speak.core.schema import EffectLibrary, HeardEffect, VoiceChange, VoiceEffect
 
@@ -161,17 +161,31 @@ def test_a_base_effect_holds_from_the_start_until_a_change_replaces_it():
         ("aged", 1), None, None, ("telephone", 0.5), None, None]
 
 
-# Catches a narrator's voice change reaching their narration: it's for what they say aloud, so narration stays as
-# rendered while their quoted lines change, and a change set on a line of narration still counts from there.
-def test_a_narrators_voice_change_reaches_their_spoken_lines_but_not_their_narration():
+# Catches a narrator's speaking effect or voice change reaching their narration (they're for what the narrator says
+# aloud, so narration keeps its own effect while their quoted lines change), the narration effect reaching their
+# quoted lines, and a change set on a line of narration not counting from there.
+def test_narration_and_the_narrators_speaking_lines_each_keep_their_own_effect():
     order = ["p1s0", "p1s1", "p2s0", "p2s1"]
     lines = [("p1s0", "narrator", "narration"), ("p1s1", "narrator", "dialogue"), ("p2s0", "narrator", "narration"),
              ("p2s1", "narrator", "dialogue")]
-    changes = [VoiceChange(paragraph=1, span_id="p1s0", speaker="narrator", effect="inner", strength=1)]
+    changes = [VoiceChange(paragraph=2, span_id="p2s0", speaker="narrator", effect="inner", strength=1)]
+    bases = {"narrator": base_change("narrator", "size", 1), NARRATION_BASE: base_change("narrator", "aged", 1)}
+
+    effects = projected_effects(order, lines, changes, LIBRARY, bases)
+
+    assert [e.effect.name if e else None for e in effects] == ["aged", "size", "aged", "inner"]
+
+
+# Catches a character's sound line (narration heard as their [groan]) left out of their voice effect because it is
+# narration, so the groan comes out in their voice as rendered between lines that went through the effect.
+def test_a_sound_line_is_heard_through_its_characters_effect():
+    order = ["p1s0", "p1s1"]
+    lines = [("p1s0", "nick", "dialogue"), ("p1s1", "nick", "narration")]
+    changes = [VoiceChange(paragraph=1, span_id="p1s0", speaker="nick", effect="inner", strength=1)]
 
     effects = projected_effects(order, lines, changes, LIBRARY)
 
-    assert [e.effect.name if e else None for e in effects] == [None, "inner", None, "inner"]
+    assert [e.effect.name if e else None for e in effects] == ["inner", "inner"]
 
 
 # Catches a change applying before its moment, to another speaker, or only to its own line instead of holding until the
@@ -291,3 +305,45 @@ def test_the_library_starts_with_the_built_ins_and_refuses_bad_effects(tmp_path)
     with pytest.raises(ValueError, match="Cutoff goes from 200 to 20000 Hz, not 50"):
         save_effect(saved, VoiceEffect(name="broken", steps=[step("lowpass", hz=50)]))
     assert heard_effect(delete_effect(saved, "walkie-talkie"), "walkie-talkie", 1) is None
+
+
+# Catches a step's base and follows not setting the strength it runs at (a fixed step moving with strength, a half
+# follower going as far as a full one), and a glide not holding a fixed step still while the rest moves.
+def test_a_step_runs_at_its_base_plus_how_far_it_follows_the_strength(tmp_path):
+    plain = VoiceEffect(name="plain", steps=[step("volume", db=-6)])
+    fixed = VoiceEffect(name="fixed", steps=[step("volume", db=-6).model_copy(update={"follows": 0, "base": 1})])
+    half = VoiceEffect(name="half", steps=[step("volume", db=-6).model_copy(update={"follows": 0.5})])
+    source = tone(tmp_path / "a.wav", 330)
+    glide = HeardEffect(effect=VoiceEffect(name="both", steps=[*fixed.steps, step("pitch", semitones=12)]),
+                        strength=0.01, strength_end=1)
+
+    assert effect_filters(fixed, 0.2) == effect_filters(fixed, 3) == effect_filters(plain, 1)
+    assert effect_filters(half, 1) == effect_filters(plain, 0.5)
+    glided = sf.read(treated(source, glide, False, tmp_path / "glide"), dtype="float32")[0]
+    quiet = 20 * np.log10(np.abs(glided[: RATE // 2]).max() / 0.3)
+    assert quiet == pytest.approx(-6, abs=1.5)
+
+
+# Catches a stacked effect not running its chain where the stack step sits, its steps' follows and base not composing
+# with the stack step's, a loop or a missing effect being saved, and an effect another stacks being renamed, deleted,
+# or not showing where it's stacked.
+def test_an_effect_can_stack_another_live():
+    stack = lambda name, **fields: step("volume").model_copy(update={"transform": "stack", "params": {}, "effect": name, **fields})
+    library = save_effect(LIBRARY, VoiceEffect(name="call", steps=[step("volume", db=-3), stack("telephone", follows=0.5, base=0.5)]))
+    call = effect_named(library, "call")
+    assert call is not None
+    phone = built_in("telephone")
+
+    spelled = heard_effect(library, "call", 1)
+
+    assert spelled is not None and [s.transform for s in spelled.effect.steps] == ["volume", *(s.transform for s in phone.steps)]
+    assert {(s.follows, s.base) for s in spelled.effect.steps[1:]} == {(0.5, 0.5)}
+    assert effect_filters(spelled.effect, 1).endswith(effect_filters(phone, 1))
+    with pytest.raises(ValueError, match="stacks call → telephone, a loop back to telephone"):
+        save_effect(library, phone.model_copy(update={"steps": [stack("call")]}), "telephone")
+    with pytest.raises(ValueError, match="stacks kazoo, which isn't in the library"):
+        save_effect(library, VoiceEffect(name="odd", steps=[stack("kazoo")]))
+    with pytest.raises(ValueError, match="call stacks telephone"):
+        delete_effect(library, "telephone")
+    with pytest.raises(ValueError, match="call stacks telephone, so it can't be renamed"):
+        save_effect(library, phone.model_copy(update={"name": "phone"}), "telephone")

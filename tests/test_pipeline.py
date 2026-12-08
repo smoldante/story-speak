@@ -6,6 +6,7 @@ from story_speak.text.cleanup import TONE_EXCLAMATIONS_RULE
 from story_speak.core.schema import Answer, Cast, CleanOptions, Narrator, SegmentedParagraph, Span
 from story_speak.core.store import Story
 from story_speak.cast.reviews import edit_cleaned
+from story_speak.cast.script_edits import sound_line
 
 
 class FakeCleaner:
@@ -156,3 +157,18 @@ def test_attribute_redoes_only_the_paragraphs_asked_for(tmp_path, monkeypatch):
     assert saved == [0, 1, 2, 1, 2]
     with pytest.raises(SystemExit, match="Paragraph 7 is outside 0-2"):
         attribute(tmp_path, only="7")
+
+
+# Catches attributing a paragraph again throwing away a line you edited by hand (here made Tom's groan), which lost
+# every fix made on the Script tab the next time the paragraph was attributed.
+def test_attributing_a_paragraph_again_keeps_its_hand_edits(tmp_path):
+    story = Story(tmp_path)
+    story.write_segments([SegmentedParagraph(paragraph=0, text="Tom groaned. He left.", spans=[
+        Span(id="p0s0", kind="narration", text="Tom groaned. He left.")])])
+    story.write_cast(Cast(voice_library="", narrator=Narrator()))
+    attribute(tmp_path)
+    story.save_attributed(sound_line(story.attributed()[0], "p0s0", "Tom", "[groan]"))
+
+    attribute(tmp_path, only="0")
+
+    assert [(s.speaker, s.tags, s.edited) for s in story.attributed()[0].spans] == [("Tom", ["[groan]"], True)]

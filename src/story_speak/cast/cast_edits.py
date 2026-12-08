@@ -38,25 +38,34 @@ def parse_sampling(fields: dict[str, str]) -> SamplingOverride:
         raise ValueError(f"{name.replace('_', ' ')} must be {SAMPLING_LIMITS[name]}, or blank to use the story's.")
 
 
+# An effect and strength to save, checked against library: no effect saves a strength of 0.
+def _checked_effect(library: EffectLibrary, effect: str, strength: float) -> float:
+    if not effect:
+        return 0
+    found = effect_named(library, effect)
+    problem = strength_problem(found, strength) if found else f"No effect called {effect}. Pick one from the list."
+    if problem:
+        raise ValueError(problem)
+    return strength
+
+
 # Sets a speaker's voice, other names, description, sampling and base effect (one from library, heard from their first
-# line until a voice change replaces it); for the narrator, the names are who the narrator is and dialogue_voice is
-# the voice for their own quoted lines.
+# line until a voice change replaces it); for the narrator, the names are who the narrator is, dialogue_voice and the
+# base effect are for their own quoted lines, and the narration effect is for their narration.
 def update_speaker(
     cast: Cast, speaker: str, voice: str | None, aliases: str, description: str, sampling: SamplingOverride,
     dialogue_voice: str | None = None, base_effect: str = NO_EFFECT, base_strength: float = 0,
-    library: EffectLibrary | None = None,
+    library: EffectLibrary | None = None, narration_effect: str = NO_EFFECT, narration_strength: float = 0,
 ) -> Cast:
-    if base_effect:
-        found = effect_named(library or load_library(), base_effect)
-        problem = strength_problem(found, base_strength) if found else f"No effect called {base_effect}. Pick one from the list."
-        if problem:
-            raise ValueError(problem)
-    strength = base_strength if base_effect else 0
+    library = library or load_library()
+    strength = _checked_effect(library, base_effect, base_strength)
     cast = cast.model_copy(deep=True)
     if speaker == NARRATOR:
         cast.narrator.voice, cast.narrator.names, cast.narrator.sampling = voice, _names(aliases), sampling
         cast.narrator.description = description.strip()
         cast.narrator.dialogue_voice, cast.narrator.base_effect, cast.narrator.base_strength = dialogue_voice, base_effect, strength
+        cast.narrator.narration_effect = narration_effect
+        cast.narrator.narration_strength = _checked_effect(library, narration_effect, narration_strength)
         return cast
     character = _character(cast, speaker)
     character.voice, character.aliases, character.description = voice, _names(aliases, exclude=speaker), description.strip()
@@ -153,6 +162,9 @@ def name_narrator(cast: Cast, name: str) -> Cast:
     return cast
 
 
+NOT_FOUND_HERE = {"found_in": None, "found_line": "", "found_window": []}
+
+
 # Brings another story's cast into this one (a later part of the same story): a character who goes by any of the
 # source's names keeps their name here and takes the source's voice, settings and description; source characters
 # who are this narrator are left out, the rest are added, and characters only this story has stay as they are.
@@ -160,7 +172,7 @@ def copy_cast(cast: Cast | None, source: Cast, voice_library: str) -> Cast:
     if cast is None:
         return source.model_copy(deep=True, update={
             "voice_library": voice_library,
-            "characters": [c.model_copy(deep=True, update={"found_in": None}) for c in source.characters],
+            "characters": [c.model_copy(deep=True, update=NOT_FOUND_HERE) for c in source.characters],
         })
     cast = cast.model_copy(deep=True, update={"voice_library": voice_library})
     narrator_names = {n.lower() for n in cast.narrator.names}
@@ -174,7 +186,7 @@ def copy_cast(cast: Cast | None, source: Cast, voice_library: str) -> Cast:
             continue
         match = next((c for c in (goes_by(cast, n) for n in names) if c), None)
         if match is None:
-            cast.characters.append(incoming.model_copy(deep=True, update={"found_in": None}))
+            cast.characters.append(incoming.model_copy(deep=True, update=NOT_FOUND_HERE))
             continue
         match.aliases = _unique([*match.aliases, *names], exclude=match.name)
         match.description = incoming.description or match.description

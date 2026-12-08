@@ -26,6 +26,7 @@ from story_speak.cast.attribution import (
     speaking_characters,
 )
 from story_speak.cast.carry_over import carry_script
+from story_speak.cast.script_edits import keep_hand_edits
 from story_speak.core.profiler import run_profiled
 from story_speak.text.cleanup import (
     CLEAN_SCHEMA,
@@ -277,7 +278,8 @@ def run_cast(args):
         progress("Cast window", i + 1, len(windows))
         with timer(f"Cast window {i + 1}/{len(windows)}"):
             result = client.complete_json(style.system, cast_prompt(text, merge_cast(found)), style.schema)
-        found += [c | {"paragraph": clean_of[c["paragraph"]]} for c in speaking_characters(result["characters"], window)]
+        read = [clean_of[window[0].paragraph], clean_of[window[-1].paragraph]]
+        found += [c | {"paragraph": clean_of[c["paragraph"]], "window": read} for c in speaking_characters(result["characters"], window)]
         narrator_names.append(result["narrator_name"])
     library = os.path.relpath(args.voices.resolve(), story.work.resolve())
     cast = build_cast(found, library, style, "\n\n".join(texts))
@@ -403,6 +405,7 @@ def run_attribute(args):
         with timer(f"Paragraph {position + 1}/{len(segments)}"):
             row, scored = attribute_paragraph(client, LlamaChoiceClassifier(args.llm_url, args.model), paragraph,
                                               previous, neighbours, cast, lookup)
+        row = keep_hand_edits(row, done.get(paragraph.paragraph))
         for span in [s for s in row.spans if s.needs_review and s.suggested is None]:
             span_question = review.question(row, span.id, speakers, context_for(previous), scored.get(span.id, {}))
             row = asker.ask(span_question, lambda answer: review.resolve(row, span_question, answer))

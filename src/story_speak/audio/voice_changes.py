@@ -6,12 +6,14 @@ from story_speak.core.schema import (
 )
 from story_speak.core.store import Story
 
+NARRATION_BASE = f"{NARRATOR}:narration"
+
 
 # The effect each line is heard through: for its speaker, the latest of their changes at or before the line in story
 # order (order lists every line's span id), held until their next change. None where no effect is in force, its strength
 # is 0, or its effect is gone from the library. Before their first change a speaker is at their base effect (bases),
-# which a change replaces rather than adds to. Narration is never affected: a narrator's change is for the lines they
-# say aloud. Changes on lines no longer in the script count for nothing.
+# which a change replaces rather than adds to. Narration is only ever heard through the narration effect: a narrator's
+# change is for the lines they say aloud. Changes on lines no longer in the script count for nothing.
 #
 # A gliding change moves from the change before it across its reach: their first line from the change on ("line"), or
 # every line of theirs from a glide start through the first one at or after the change that ends it, each line taking
@@ -73,7 +75,9 @@ class InForce:
         return None
 
 
-# Each line's InForce for its speaker; None for narration. Changes on lines no longer in order count for nothing.
+# Each line's InForce for its speaker. Narration is heard through the narration effect alone: the narrator's speaking
+# effect and voice changes are for what they say aloud (a line down a telephone). A character's sound line is their
+# voice like any line of theirs. Changes on lines no longer in order count for nothing.
 def lines_in_force(order: list[str], lines: list[tuple[str, str, str]], changes: list[VoiceChange],
                    bases: dict[str, VoiceChange] | None = None) -> list[InForce | None]:
     position = {span_id: i for i, span_id in enumerate(order)}
@@ -82,8 +86,9 @@ def lines_in_force(order: list[str], lines: list[tuple[str, str, str]], changes:
         timeline.setdefault(change.speaker, []).append(change)
     found: list[InForce | None] = []
     for span_id, speaker, kind in lines:
-        if kind != "dialogue":
-            found.append(None)
+        if kind == "narration" and speaker == NARRATOR:
+            base = (bases or {}).get(NARRATION_BASE)
+            found.append(InForce(base, base, None) if base else None)
             continue
         at = position.get(span_id)
         theirs = timeline.get(speaker, [])
@@ -132,12 +137,13 @@ def base_change(speaker: str, effect: str, strength: float) -> VoiceChange:
     return VoiceChange(paragraph=-1, span_id="", speaker=speaker, effect=effect, strength=strength)
 
 
-# Each speaker's base effect; a story with no cast has none.
+# Each speaker's base effect, and the narration effect under NARRATION_BASE; a story with no cast has none.
 def base_changes(story: Story) -> dict[str, VoiceChange]:
     if not story.has(CAST):
         return {}
     cast = story.cast()
     return {NARRATOR: base_change(NARRATOR, cast.narrator.base_effect, cast.narrator.base_strength),
+            NARRATION_BASE: base_change(NARRATOR, cast.narrator.narration_effect, cast.narrator.narration_strength),
             **{c.name: base_change(c.name, c.base_effect, c.base_strength) for c in cast.characters}}
 
 
@@ -174,12 +180,12 @@ def glide_marks(story: Story) -> tuple[dict[str, InForce], set[tuple[str, str]]]
     return gliding, starts - ended
 
 
-# Each spoken line's overlay as heard, by span id; overlays on narration, on lines gone from the script, or whose effect
-# is gone from the library are left out.
+# Each line's overlay as heard, by span id, narration's too; overlays on lines gone from the script, or whose effect is
+# gone from the library, are left out.
 def line_overlays(story: Story, library: EffectLibrary | None = None) -> dict[str, HeardEffect]:
     library = library or load_library()
-    spoken = {span.id for row in story.attributed() for span in row.spans if span.kind == "dialogue"}
-    heard = {o.span_id: heard_effect(library, o.effect, o.strength) for o in story.line_overlays() if o.span_id in spoken}
+    lines = {span.id for row in story.attributed() for span in row.spans}
+    heard = {o.span_id: heard_effect(library, o.effect, o.strength) for o in story.line_overlays() if o.span_id in lines}
     return {span_id: effect for span_id, effect in heard.items() if effect}
 
 
@@ -189,7 +195,7 @@ def chunk_overlays(story: Story, chunks: list[Chunk], library: EffectLibrary | N
     return [next((overlays[p.span_id] for p in chunk.parts if p.span_id in overlays), None) for chunk in chunks]
 
 
-# Lays effect at strength over the spoken line span_id alone, replacing any overlay it had.
+# Lays effect at strength over the line span_id alone, spoken or narration, replacing any overlay it had.
 def set_line_overlay(story: Story, span_id: str, effect: str, strength: float, library: EffectLibrary | None = None) -> LineOverlay:
     if not effect:
         raise ValueError("Pick an effect to lay over the line, or remove its overlay with ×.")
@@ -199,8 +205,6 @@ def set_line_overlay(story: Story, span_id: str, effect: str, strength: float, l
     row = next((row for row in story.attributed() if any(s.id == span_id for s in row.spans)), None)
     if row is None:
         raise ValueError(f"No line {span_id} in the script. Refresh the Script tab and pick the line again.")
-    if next(s for s in row.spans if s.id == span_id).kind != "dialogue":
-        raise ValueError("Overlays go on spoken lines; narration is always heard as rendered.")
     overlay = LineOverlay(paragraph=row.paragraph, span_id=span_id, effect=effect, strength=strength)
     story.write_line_overlays([*(o for o in story.line_overlays() if o.span_id != span_id), overlay])
     return overlay

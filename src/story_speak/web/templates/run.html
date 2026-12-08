@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import needs %}
 {% block content %}
 <div class="columns">
   <div>
@@ -8,7 +9,7 @@
         <label class="inline">render only the first <input type="number" name="limit" value="0" min="0" class="narrow"> chunks (0 = all)</label>
         <label class="inline">continuity <select name="continuity"><option>rolling</option><option>fixed</option></select></label>
         <div class="row">
-          {% for pass_name in passes %}<button hx-post="/story/{{ name|urlencode }}/run/{{ pass_name }}">{{ pass_name }}</button>{% endfor %}
+          {% for pass_name in passes %}<button hx-post="/story/{{ name|urlencode }}/run/{{ pass_name }}">{{ needs(pass_services.get(pass_name)) }}{{ pass_name }}</button>{% endfor %}
         </div>
       </form>
       <span class="note-slot"></span>

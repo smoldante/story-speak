@@ -1,4 +1,4 @@
-{% from "_macros.html" import note_line %}
+{% from "_macros.html" import note_line %}{% from "_icons.html" import needs %}
 <form id="playground" hx-post="/debug/playground" hx-target="this" hx-swap="outerHTML" hx-indicator="#playground-busy"
       hx-disabled-elt="#playground button">
   <section class="card">
@@ -20,7 +20,7 @@
       <label class="inline"><input type="checkbox" name="script_lines" value="true" {{ 'checked' if options.script_lines }}> Read script lines</label>
       <label class="inline"><input type="checkbox" name="copy_edit" value="true" {{ 'checked' if options.copy_edit }}> Copy-edit with the model</label>
       <label class="inline"><input type="checkbox" name="tone_exclamations" value="true" {{ 'checked' if options.tone_exclamations }}> Tone down exclamations</label>
-      <button class="primary" name="step" value="clean">Clean ↓</button>
+      <button class="primary" name="step" value="clean" title="Ingests each paragraph; llama only copy-edits the ones the clean options send to it">{{ needs("llama") }}Clean ↓</button>
     </div>
   </section>
 
@@ -39,7 +39,7 @@
       <textarea name="cast" rows="4" class="code">{{ boxes.cast }}</textarea></label>
     <div class="row">
       <button class="primary" name="step" value="attribute-rules" title="The rules alone, instantly: narration kept, lines no rule settles left unknown">Attribute, rules only ↓</button>
-      <button name="step" value="attribute-model" title="As the attribute pass does it: the model's labels, the rules, then the classifier. Needs llama">Attribute with model ↓</button>
+      <button name="step" value="attribute-model" title="As the attribute pass does it: the model's labels, the rules, then the classifier. Needs llama">{{ needs("llama") }}Attribute with model ↓</button>
     </div>
   </section>
 

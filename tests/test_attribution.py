@@ -240,6 +240,23 @@ def test_narration_that_is_only_a_sound_becomes_that_sound_in_the_characters_voi
     assert [(c.speaker, c.text) for c in chunks] == [("Tom", "[sigh]"), ("Tom", "[groan]"), ("narrator", "Tom sighed and looked away.")]
 
 
+# Catches "Ann then said," not naming its speaker because a word sits between name and verb, and a sound after the
+# line from someone else ("Tom groaned.") taking the line from the person a tag already gave it to.
+def test_a_sound_from_someone_else_after_a_tagged_line_is_their_own_sound():
+    lookup = speaker_lookup(cast_of(("Ann", []), ("Tom", [])))
+    scene = paragraph(3, ("narration", "She and Ann then chuckled a bit. Ann then said,"),
+                      ("dialogue", "It's a pity. He's ever so kind!"), ("narration", "Tom groaned."))
+    labels = [label("p3s0"), label("p3s1", speaker="tom"), label("p3s2")]
+
+    spans = apply_labels(scene, labels, lookup).spans
+
+    assert [(s.speaker, s.action, s.text, s.tags, s.end_tags) for s in spans] == [
+        ("narrator", "rewrite", "She and Ann then chuckled a bit.", [], []),
+        ("Ann", "keep", "It's a pity. He's ever so kind!", [], []),
+        ("Tom", "rewrite", "", ["[groan]"], []),
+    ]
+
+
 # Catches the narrator absorbing characters on a guess: it's asked, defaults to unnamed, and naming it folds in one person.
 def test_the_narrator_is_asked_and_naming_it_folds_in_only_that_character():
     found = [
@@ -262,7 +279,8 @@ def test_the_narrator_is_asked_and_naming_it_folds_in_only_that_character():
 
 
 # Catches places and people only talked about joining the cast: a character must quote a line the excerpt has them say.
-# Also catches a character losing the paragraph they were found in, or a later window's paragraph replacing an earlier one.
+# Also catches a character losing the paragraph they were found in or the line the model quoted for them, or a later
+# window's replacing an earlier one.
 def test_cast_keeps_only_characters_whose_quoted_line_is_in_the_excerpt():
     window = [SegmentedParagraph(paragraph=4, text="", spans=split_spans("“Like Hercules,” Hugh said, “I’m back at my labours.” A guy waved.", 4)),
               SegmentedParagraph(paragraph=5, text="", spans=split_spans("“Supper’s ready!” Father called.", 5))]
@@ -274,10 +292,12 @@ def test_cast_keeps_only_characters_whose_quoted_line_is_in_the_excerpt():
         {"name": "A guy", "aliases": [], "description": "", "line": "A guy waved."},
     ]
     speaking = speaking_characters(found, window)
-    later = {"name": "Hugh", "aliases": ["Hughie"], "description": "", "line": "", "paragraph": 9}
+    later = {"name": "Hugh", "aliases": ["Hughie"], "description": "", "line": "", "paragraph": 9, "window": [8, 9]}
+    speaking = [c | {"window": [3, 5]} for c in speaking]
 
     assert [(c["name"], c["paragraph"]) for c in speaking] == [("Hugh", 4), ("Father", 5)]
-    assert [(c.name, c.found_in) for c in merge_cast([*speaking, later])] == [("Hugh", 4), ("Father", 5)]
+    assert [(c.name, c.found_in, c.found_line, c.found_window) for c in merge_cast([*speaking, later])] == [
+        ("Hugh", 4, "I'm back at my  labours", [3, 5]), ("Mom", 5, "dinner's ready", [3, 5])]
 
 
 # Catches a later window renaming someone found earlier: it's shown who's known and reusing the name merges the aliases.
@@ -332,3 +352,18 @@ def test_strict_cast_style_keeps_short_aliases_the_story_repeats_and_loose_keeps
 
     assert strict.characters[0].aliases == ["Moll", "Molly"]
     assert loose.characters[0].aliases == aliases
+
+
+# Catches a cast output field with no ceiling: a model repeating itself in it (an alias list of "a letter writer", "a
+# letter reader", ...) runs out of tokens mid-string and the whole cast pass fails on unterminated JSON.
+def test_every_list_and_string_the_cast_pass_asks_for_has_a_ceiling():
+    def unbounded(node, path):
+        if node.get("type") == "string" and "maxLength" not in node:
+            yield path
+        if node.get("type") == "array":
+            yield from ([path] if "maxItems" not in node else [])
+            yield from unbounded(node["items"], f"{path}[]")
+        for key, child in node.get("properties", {}).items():
+            yield from unbounded(child, f"{path}.{key}")
+
+    assert {name: list(unbounded(style.schema, "")) for name, style in CAST_STYLES.items()} == {name: [] for name in CAST_STYLES}

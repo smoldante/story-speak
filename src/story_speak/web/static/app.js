@@ -303,7 +303,7 @@ document.addEventListener("input", (event) => {
   if (!(button instanceof HTMLElement)) return;
   const count = countNumbers(field.value, Number(field.dataset.total));
   const noun = button.dataset.noun;
-  button.textContent = count === null ? `Render these ${noun}s` : `Render ${count} ${noun}${count === 1 ? "" : "s"}`;
+  (button.querySelector(".label") ?? button).textContent = count === null ? `Render these ${noun}s` : `Render ${count} ${noun}${count === 1 ? "" : "s"}`;
 });
 
 // A toast clears itself a few seconds after its last message, unless it's an error, which stays until the next one.
@@ -528,3 +528,12 @@ new EventSource("/api/events").onmessage = (event) => {
   if (storyProgress !== null && progressNow !== storyProgress) htmx.trigger(document.body, "story-progress");
   storyProgress = progressNow;
 };
+
+// Lists the running services on <body data-up>, from the nav's Services chip, so buttons that need one show whether it's up.
+const markServicesUp = () => {
+  const up = [...document.querySelectorAll(".service-icons .service.running")].map((s) => s.dataset.service);
+  document.body.dataset.up = up.join(" ");
+};
+document.addEventListener("htmx:afterSettle", (event) => {
+  if (event.target.closest?.(".service-icons")) markServicesUp();
+});
