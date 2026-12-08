@@ -355,11 +355,11 @@ async function copyPrompt(url, button) {
   flashLabel(button, `Copied ${text.length.toLocaleString()} characters`);
 }
 
-// Copies the log shown in the button's dialog.
+// Copies the logs or records shown in the button's dialog, blank-line separated.
 async function copyLog(button) {
   const dialog = button.closest("dialog");
   try {
-    await copyText(dialog.querySelector("pre.log").textContent, dialog);
+    await copyText([...dialog.querySelectorAll("pre.log")].map((pre) => pre.textContent).join("\n\n"), dialog);
     flashLabel(button, "Copied");
   } catch {
     flashLabel(button, "Couldn't copy");

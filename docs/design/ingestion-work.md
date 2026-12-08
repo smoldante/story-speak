@@ -26,6 +26,10 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
   - In the Holmes and Miss Sutherland exchange, parity flips partway through, and 3 lines go to the narrator.
   - The first line after the excerpt's scene break goes to the King, because no context names Holmes there.
 
+- [x] **Playground** (`/debug/playground`, `tools/playground.py`). Original → clean → segment → attribute → chunk one
+  step at a time, each box editable, with the model where the pass uses it (copy-edit, attribute's labels and
+  classifier) or the rules alone. Loads a case from a story's segment paragraphs. Nothing is saved.
+
 ## Phase 1: lossy steps move to chunk
 
 - [x] **Stress capitals lower-cased at chunk.** `soften_capitals` lower-cases capitalised words in narration and
@@ -65,10 +69,13 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
 
 ## Phase 3: attribution rules and context
 
-- [ ] **Label rule.** A narration span that's only a label before dialogue gives that dialogue its speaker and is
-  dropped by rule. A parenthetical becomes the delivery hint.
-- [ ] **Cast seeded from labels.** A run's labels join "Characters found so far" before the first window, with no
-  quoted-line check.
+- [x] **Label rule.** A label leading a paragraph before its quote (`BETH (quietly):`, or inline `Ann—"…"` and
+  `Tom -- "…"`, which are tags like "said Ann"; `script_lines.label_of`) gives
+  the quote its speaker through the cast (case folded, a leading "The"/"A" or the last word also tried) and is dropped
+  by rule, with no review. Words in the direction pick a delivery ("angrily", "airily", "with quick interest") over the
+  model's; other directions are dropped with the label. A label the cast lacks leaves its line `unknown` and in review
+  (the classifier doesn't guess it), so you add the character on the Cast tab and attribute again. All 79 labels in the
+  script samples are read.
 - [ ] **Exchange detection and anchors.** Runs of 3 or more bare lines, a lead-in, and these anchors: tags, action
   beats, vocatives, open-quote pairs and hand edits.
 - [ ] **Alternation.** Two parties, turns assigned outward from the anchors, a parity check, review only between
@@ -87,6 +94,8 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
 - [ ] **Exchange tools on the Script tab:** the run bracket, Swap from here, and Not part of this exchange.
 - [ ] **Stutters tool:** `W W Where`, `Wh... wha... where` and `T Tom` become `w-w-where`, a form chunk already handles.
 - [ ] **Rushed asides tool:** hyphen-chains of 4 or more words become spaced words.
+- [ ] **Cast from labels tool:** add a script run's labels the cast lacks, for plays with many roles. The cast pass
+  skips role labels ("THE NOTE TAKER") as unnamed people.
 - [ ] **Merge paragraphs tool** on the Clean tab, from todo.md, for when splitting gets it wrong.
 
 ## Phase 5: script v2

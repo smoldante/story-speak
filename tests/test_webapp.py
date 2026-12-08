@@ -1263,7 +1263,7 @@ def test_every_form_has_an_id_and_no_id_repeats_on_a_page(client, monkeypatch):
     for start in (0.0, 3.0):
         http.post("/voices/studio-interview/sources/s1/segments", data={"start": start, "end": start + 2.5})
     pages = [f"/story/alpha/{tab}" for tab in views.TABS]
-    pages += ["/voices", "/voices/studio-interview", "/settings", "/stories"]
+    pages += ["/voices", "/voices/studio-interview", "/settings", "/stories", "/debug/playground"]
 
     problems = {url: id_problems(http.get(url).text) for url in pages}
 
@@ -1955,3 +1955,42 @@ def test_storage_clears_unused_takes_and_heard_audio_and_keeps_the_takes_chunks_
     assert sorted(story.path(AUDIO).glob("*.wav")) == in_use and story.render_record(old) is None
     assert not cached.exists() and "Cleared" in cleared
     assert http.post("/story/alpha/storage/takes/clear").status_code == 400
+
+
+# Catches a playground step not filling its box or dropping the boxes it didn't touch, a story case not loading into
+# every box, or a bad box crashing the page instead of saying which box and how to fix it.
+def test_the_playground_runs_one_step_at_a_time_and_loads_a_story_case(client):
+    http, _ = client
+    boxes = {"original": "Beth: Hello there!\n\nTom: Hi.\n\nBeth: Bye.", "cleaned": "", "segments": "", "script": "",
+             "cast": "Beth\nTom", "script_lines": "true", "engine": "chatterbox-turbo", "story": "alpha"}
+
+    boxes["cleaned"] = html.unescape(re.search(r'name="cleaned"[^>]*>(.*?)</textarea>', http.post(
+        "/debug/playground", data={**boxes, "step": "clean"}).text, re.S).group(1))
+    segmented_page = http.post("/debug/playground", data={**boxes, "step": "segment"}).text
+    boxes["segments"] = html.unescape(re.search(r'name="segments"[^>]*>(.*?)</textarea>', segmented_page, re.S).group(1))
+    scripted = http.post("/debug/playground", data={**boxes, "step": "attribute-rules"}).text
+    loaded = http.post("/debug/playground", data={**boxes, "step": "load", "paragraphs": "0-1"}).text
+    broken = http.post("/debug/playground", data={**boxes, "segments": "nope", "step": "attribute-rules"}).text
+
+    assert boxes["cleaned"] == 'Beth: "Hello there!"\n\nTom: "Hi."\n\nBeth: "Bye."'
+    assert '"id": "p2s1"' in boxes["segments"] and "Beth: Hello there!" in segmented_page
+    assert "¶0: by rule p0s0, p0s1" in scripted and "<b>Beth</b>" in scripted
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; Who is it?" in loaded and '"Holmes"' in html.unescape(loaded)
+    assert "segments box" in broken and "Beth: Hello there!" in broken
+
+
+# Catches a card's ⚑ not reaching the playground with its paragraph loaded, a clean card's original number taken for a
+# segment number, or a paragraph not yet segmented failing instead of loading what clean made of it.
+def test_cards_open_their_paragraph_in_the_playground(client):
+    http, work = client
+    Story(work / "gamma").save_cleaned(CleanedParagraph(paragraph=0, original="teh end", cleaned=["The end."]))
+
+    script_tab = http.get("/story/alpha/script").text
+    from_script = html.unescape(http.get("/debug/playground?story=alpha&paragraphs=1").text)
+    unsegmented = html.unescape(http.get("/debug/playground?story=gamma&original=0").text)
+    missing = http.get("/debug/playground?story=gamma&original=9").text
+
+    assert 'href="/debug/playground?story=alpha&amp;paragraphs=1"' in script_tab
+    assert '"id": "p1s0"' in from_script and '"id": "p0s0"' not in from_script and "Just me." in from_script
+    assert re.search(r'name="cleaned"[^>]*>The end\.</textarea>', unsegmented) and re.search(r'name="segments"[^>]*></textarea>', unsegmented)
+    assert "no cleaned paragraph 9" in missing

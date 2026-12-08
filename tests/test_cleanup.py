@@ -63,6 +63,15 @@ def test_dropped_numbers_and_large_length_changes_are_reported():
     assert cleanup_problems(original, []) == ["no text returned"]
 
 
+# Catches the end of the model's JSON reply ("] }") leaking into the cleaned text and being saved as story text, while
+# brackets the author wrote stay unflagged.
+def test_json_debris_in_a_rewrite_is_reported():
+    original = 'Ann grinned. "Ha! Look at the rain." [She winked.]'
+
+    assert cleanup_problems(original, [original + " ] }"]) == ["brackets or braces added: ] }"]
+    assert cleanup_problems(original, [original]) == []
+
+
 def test_leftover_single_quotes_and_unquoted_dialogue_are_reported():
     assert cleanup_problems(
         "I cried 'My dear Holmes this is too much!' He replied, \"Is it?\"",

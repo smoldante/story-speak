@@ -97,11 +97,37 @@ def test_a_lead_in_tag_before_a_quote_is_dropped_and_names_its_speaker_across_pa
         return [(s.speaker, s.action, s.text) for s in apply_labels(p, labels, lookup, before, following).spans]
 
     assert row(joined) == [("narrator", "drop", "Then Holmes said:"), ("Holmes", "keep", "You have been in Afghanistan.")]
+    dashed = two_spans(7, "He sat down. Then Holmes told me—", "You have been in Afghanistan.")
+    assert row(dashed) == [("narrator", "rewrite", "He sat down."), ("Holmes", "keep", "You have been in Afghanistan.")]
     assert row(lead, following=quote) == [("narrator", "rewrite", "He sat down.")]
     assert row(quote, before=lead) == [("Holmes", "keep", "I perceive it.")]
     assert row(mine, following=reply) == [("narrator", "drop", "And so I said:")]
     assert row(reply, before=mine) == [("narrator", "keep", "How?")]
     assert row(no_quote, following=after) == [("narrator", "keep", "Holmes said:")]
+
+
+# Catches a script line's label being read aloud or sent to review, its speaker left to the model's guess, or its stage
+# direction not setting the delivery; a name the cast lacks drops but sends its line to review, and "Note:" isn't a label.
+def test_a_script_label_names_its_speaker_sets_its_delivery_and_is_dropped():
+    lookup = speaker_lookup(cast_of(("Algernon", []), ("Flower Girl", []), ("Jack", [])))
+    plain = two_spans(0, "ALGERNON:", "Did you hear what I was playing, Lane?")
+    directed = two_spans(1, "THE FLOWER GIRL [much distressed, angrily]:", "I aint done nothing wrong.")
+    airily = two_spans(2, "JACK [Airily_._]:", "Oh, pleasure, pleasure!")
+    stranger = two_spans(3, "A SARCASTIC BYSTANDER:", "He aint a tec.")
+    note = two_spans(4, "Note:", "Back soon.")
+
+    def row(p, speaker="narrator"):
+        labels = [label(p.spans[0].id, action="keep"), label(p.spans[1].id, speaker=speaker, delivery="excited")]
+        return [(s.speaker, s.action, s.delivery, s.needs_review) for s in apply_labels(p, labels, lookup).spans]
+
+    assert row(plain) == [("narrator", "drop", "neutral", False), ("Algernon", "keep", "excited", False)]
+    assert row(directed)[1] == ("Flower Girl", "keep", "angry", False)
+    assert row(airily)[1] == ("Jack", "keep", "amused", False)
+    assert row(stranger, speaker="jack") == [("narrator", "drop", "neutral", False), ("unknown", "keep", "excited", True)]
+    assert row(note)[0] == ("narrator", "keep", "neutral", False)
+    for inline in ('Jack—"Algernon, how many muffins?"', 'Jack -- "Never mind." He laughed.'):
+        spans = apply_labels(SegmentedParagraph(paragraph=5, text=inline, spans=split_spans(inline, 5)), [], lookup).spans
+        assert [(s.speaker, s.action) for s in spans[:2]] == [("narrator", "drop"), ("Jack", "keep")]
 
 
 # Catches colon-led tags inside a paragraph being read aloud: an opening word ("Instead,"), a manner phrase before the
@@ -199,6 +225,21 @@ def test_a_sound_beside_a_line_becomes_its_event_tag():
     ]
 
 
+# Catches narration that's only a character's sound ("Tom sighed.") read aloud instead of heard in their voice, a
+# pronoun's sound not finding the one character it can be, or narration that says more than the sound losing its words.
+def test_narration_that_is_only_a_sound_becomes_that_sound_in_the_characters_voice():
+    lookup = speaker_lookup(cast_of(("Tom", [])))
+    rows = [apply_labels(p, [label(f"p{p.paragraph}s0")], lookup) for p in (
+        paragraph(6, ("narration", "Tom sighed.")), paragraph(7, ("narration", "He groaned loudly.")),
+        paragraph(8, ("narration", "Tom sighed and looked away.")))]
+    chunks = build_chunks(rows, lambda text: [text], TextPlan(normalizer="nemo-en", max_chars=300, sentence_pause=0.4,
+                                                              paragraph_pause=0.9))
+
+    assert [(s.speaker, s.text, s.tags, s.needs_review) for row in rows for s in row.spans] == [
+        ("Tom", "", ["[sigh]"], False), ("Tom", "", ["[groan]"], False), ("narrator", "Tom sighed and looked away.", [], False)]
+    assert [(c.speaker, c.text) for c in chunks] == [("Tom", "[sigh]"), ("Tom", "[groan]"), ("narrator", "Tom sighed and looked away.")]
+
+
 # Catches the narrator absorbing characters on a guess: it's asked, defaults to unnamed, and naming it folds in one person.
 def test_the_narrator_is_asked_and_naming_it_folds_in_only_that_character():
     found = [
@@ -223,42 +264,42 @@ def test_the_narrator_is_asked_and_naming_it_folds_in_only_that_character():
 # Catches places and people only talked about joining the cast: a character must quote a line the excerpt has them say.
 # Also catches a character losing the paragraph they were found in, or a later window's paragraph replacing an earlier one.
 def test_cast_keeps_only_characters_whose_quoted_line_is_in_the_excerpt():
-    window = [SegmentedParagraph(paragraph=4, text="", spans=split_spans("“Like Sisyphus,” Steve said, “I’m back in the basement.” A guy waved.", 4)),
-              SegmentedParagraph(paragraph=5, text="", spans=split_spans("“Dinner’s ready!” Mom called.", 5))]
+    window = [SegmentedParagraph(paragraph=4, text="", spans=split_spans("“Like Hercules,” Hugh said, “I’m back at my labours.” A guy waved.", 4)),
+              SegmentedParagraph(paragraph=5, text="", spans=split_spans("“Supper’s ready!” Father called.", 5))]
     found = [
-        {"name": "Steve", "aliases": [], "description": "", "line": "I'm back in the  basement"},
-        {"name": "Mom", "aliases": [], "description": "", "line": "dinner's ready"},
-        {"name": "A basement", "aliases": ["A basement"], "description": "Steve's lab", "line": ""},
-        {"name": "Sisyphus", "aliases": [], "description": "", "line": "Steve said"},
+        {"name": "Hugh", "aliases": [], "description": "", "line": "I'm back at my  labours"},
+        {"name": "Father", "aliases": [], "description": "", "line": "supper's ready"},
+        {"name": "A study", "aliases": ["A study"], "description": "Hugh's study", "line": ""},
+        {"name": "Hercules", "aliases": [], "description": "", "line": "Hugh said"},
         {"name": "A guy", "aliases": [], "description": "", "line": "A guy waved."},
     ]
     speaking = speaking_characters(found, window)
-    later = {"name": "Steve", "aliases": ["Stevie"], "description": "", "line": "", "paragraph": 9}
+    later = {"name": "Hugh", "aliases": ["Hughie"], "description": "", "line": "", "paragraph": 9}
 
-    assert [(c["name"], c["paragraph"]) for c in speaking] == [("Steve", 4), ("Mom", 5)]
-    assert [(c.name, c.found_in) for c in merge_cast([*speaking, later])] == [("Steve", 4), ("Mom", 5)]
+    assert [(c["name"], c["paragraph"]) for c in speaking] == [("Hugh", 4), ("Father", 5)]
+    assert [(c.name, c.found_in) for c in merge_cast([*speaking, later])] == [("Hugh", 4), ("Father", 5)]
 
 
 # Catches a later window renaming someone found earlier: it's shown who's known and reusing the name merges the aliases.
 def test_later_windows_see_the_cast_so_far_and_reusing_a_name_adds_aliases():
-    first = [{"name": "Steven Harlan", "aliases": ["Steve"], "description": "Lanky. Curious.", "line": ""}]
-    later = [{"name": "Steven Harlan", "aliases": ["Mr. Harlan"], "description": "", "line": ""}]
+    first = [{"name": "Hugh Darrow", "aliases": ["Hugh"], "description": "Tall. Curious.", "line": ""}]
+    later = [{"name": "Hugh Darrow", "aliases": ["Mr. Darrow"], "description": "", "line": ""}]
 
-    prompt = cast_prompt("“Hi,” said Mr. Harlan.", merge_cast(first))
+    prompt = cast_prompt("“Hi,” said Mr. Darrow.", merge_cast(first))
 
-    assert "Steven Harlan (also Steve): Lanky. Curious." in prompt and prompt.endswith("Excerpt:\n\n“Hi,” said Mr. Harlan.")
+    assert "Hugh Darrow (also Hugh): Tall. Curious." in prompt and prompt.endswith("Excerpt:\n\n“Hi,” said Mr. Darrow.")
     assert cast_prompt("text", []) == "Excerpt:\n\ntext"
-    assert [(c.name, c.aliases) for c in merge_cast(first + later)] == [("Steven Harlan", ["Steve", "Mr. Harlan"])]
+    assert [(c.name, c.aliases) for c in merge_cast(first + later)] == [("Hugh Darrow", ["Hugh", "Mr. Darrow"])]
 
 
-# Catches "Steve and the chemistry set" style entries becoming characters of their own.
+# Catches "Hugh and the violin" style entries becoming characters of their own.
 def test_joined_names_keep_only_the_first_person():
     found = [
-        {"name": "Steve and the chemistry set", "aliases": ["Steve & Mom", "Stevie"], "description": "", "line": ""},
-        {"name": "Steve", "aliases": ["Steven Harlan"], "description": "Lanky.", "line": ""},
+        {"name": "Hugh and the violin", "aliases": ["Hugh & Father", "Hughie"], "description": "", "line": ""},
+        {"name": "Hugh", "aliases": ["Hugh Darrow"], "description": "Tall.", "line": ""},
     ]
 
-    assert [(c.name, c.aliases, c.description) for c in merge_cast(found)] == [("Steve", ["Stevie", "Steven Harlan"], "Lanky.")]
+    assert [(c.name, c.aliases, c.description) for c in merge_cast(found)] == [("Hugh", ["Hughie", "Hugh Darrow"], "Tall.")]
 
 
 # Catches characters being merged on a shared alias (chains of "the doctor" or "the girl" swallowed whole casts).

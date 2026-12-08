@@ -15,6 +15,7 @@ _DIRECTION_BLOCK_RE = re.compile(r"_?\(.*\)_?\.?|\[.*\]\.?", re.DOTALL)
 _NOT_SPEAKERS = {"NOTE", "CHAPTER", "PART", "BOOK", "ACT", "SCENE", "WARNING", "EDIT", "UPDATE", "PS", "P.S", "PROLOGUE",
                  "EPILOGUE", "INTERLUDE", "THE END", "DEAR", "SUBJECT", "TO", "FROM", "DATE", "RE"}
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
+_QUOTED_RE = re.compile(r"^[\"“'‘]")
 
 
 # One spoken line of a script: who says it (the label as written), a stage direction for it, and what's said.
@@ -32,7 +33,7 @@ class ScriptLine:
         return f"{self._head()}: {self.speech}"
 
     def quoted(self) -> str:
-        return f'{self._head()}: "{self.speech}"'
+        return self.text if _QUOTED_RE.search(self.speech) else f'{self._head()}: "{self.speech}"'
 
 
 # A paragraph of the original, and the script line it is, if it's one.
@@ -155,3 +156,15 @@ def read_paragraphs(raw: str, script_lines: bool) -> list[Paragraph]:
     tail = blocks[starts[position]:]
     paragraphs += [Paragraph(text) for text in split_paragraphs(separator.join("\n".join(b) for b in tail))]
     return paragraphs
+
+
+_LABEL_RE = re.compile(rf"(?P<name>{_NAME})\s*(?P<direction>{_DIRECTION})?\s*(?::|--|—|–)")
+
+
+# A label before quoted speech, as ingest writes a script line ("BETH (quietly):") or an author writes it inline
+# ("Ann—"), as its name and direction.
+def label_of(text: str) -> tuple[str, str] | None:
+    match = _LABEL_RE.fullmatch(text.strip())
+    if not match or not _speaker(match.group("name")):
+        return None
+    return match.group("name").rstrip("."), match.group("direction") or ""

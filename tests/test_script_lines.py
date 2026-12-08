@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from story_speak.text.cleanup import ingest
 from story_speak.text.script_lines import ScriptLine, read_paragraphs
 from story_speak.text.segment import split_paragraphs
 
@@ -66,8 +67,12 @@ def test_detection_off_splits_as_prose():
     assert [p.text for p in read_paragraphs(raw, script_lines=False)] == split_paragraphs(raw)
 
 
-# Catches the line written back without its quotes or direction, which segment and attribute read it from.
+# Catches the line written back without its quotes or direction, which segment and attribute read it from, or speech
+# the author already quoted ("Ann -- "Ha!"") quoted again, which cancels out and leaves the line as narration.
 def test_a_line_reads_back_as_its_label_and_quoted_speech():
     line = ScriptLine("Beth", "(quietly)", "Hello there!")
+    raw = 'Ann -- "Ha! Look at the rain."\n\nTom -- "I see it." He laughed.\n\nAnn -- \'Get the washing in.\'\n'
 
     assert (line.text, line.quoted()) == ("Beth (quietly): Hello there!", 'Beth (quietly): "Hello there!"')
+    assert [ingest(p) for p in read_paragraphs(raw, script_lines=True)] == [
+        'Ann: "Ha! Look at the rain."', 'Tom: "I see it." He laughed.', 'Ann: "Get the washing in."']

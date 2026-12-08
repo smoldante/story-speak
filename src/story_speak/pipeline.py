@@ -64,6 +64,7 @@ from story_speak.core.schema import (
     QuestionKind,
     SegmentedParagraph,
 )
+from story_speak.text.script_lines import Paragraph
 from story_speak.text.segment import split_paragraphs, split_spans
 from story_speak.runtime.services import Service, chatterbox_launcher, is_local, llama_launcher, writer_launcher
 from story_speak.core.settings import SETTINGS_PATH, Settings, load_settings
@@ -144,6 +145,11 @@ def report_open_questions(story: Story):
 
 
 # Rewrites a paragraph, retrying once with the problems found, and keeps the attempt with fewest problems.
+# Whether clean sends a paragraph to the model: only prose, and only with copy-edit on.
+def copy_edits(paragraph: Paragraph, options: CleanOptions) -> bool:
+    return options.copy_edit and not paragraph.line
+
+
 def clean_paragraph(client, original: str, previous: str, options: CleanOptions) -> tuple[list[str], list[str]]:
     text = quote_dialogue(original)
     best = None
@@ -198,7 +204,7 @@ def run_clean(args):
         if (only is None and unchanged) or (only is not None and i not in only):
             continue
         progress("Cleaning paragraph", i + 1, len(paragraphs))
-        if paragraph.line or not options.copy_edit:
+        if not copy_edits(paragraph, options):
             cleaned, problems = (done[i].cleaned if args.from_cleaned else [ingest(paragraph)]), []
         else:
             client = client or client_from(args)
@@ -329,6 +335,8 @@ def classify_speakers(
     scored = {}
     for span in [s for s in paragraph.spans if s.kind == "dialogue"]:
         rule = rules.get(span.id)
+        if rule == UNKNOWN:
+            continue
         if rule and rule != PRONOUN:
             row = assign_speaker(row, span.id, rule, 1.0, SPEAKER_CONFIDENCE)
             continue
@@ -344,6 +352,22 @@ def classify_speakers(
         row = assign_speaker(row, span.id, best, scores[best], SPEAKER_CONFIDENCE)
         scored[span.id] = scores
     return row, scored
+
+
+# Attributes one segment paragraph as the attribute pass does: narration alone is kept as the narrator's, and a paragraph
+# with dialogue gets the model's labels, the rules over them, then the classifier's pick of each line's speaker. Gives
+# the script row and the classifier's scores by span id.
+def attribute_paragraph(
+    client, classifier, paragraph: SegmentedParagraph, previous: list[AttributedParagraph],
+    neighbours: tuple[SegmentedParagraph | None, SegmentedParagraph | None], cast: Cast, lookup: dict[str, str],
+) -> tuple[AttributedParagraph, dict[str, dict[str, float]]]:
+    if not any(s.kind == "dialogue" for s in paragraph.spans):
+        return apply_labels(paragraph, narration_only_labels(paragraph), lookup, *neighbours), {}
+    next_text = neighbours[1].text if neighbours[1] else ""
+    speakers = [NARRATOR, UNKNOWN, *(c.name for c in cast.characters)]
+    labels = ask_labels(client, paragraph, previous, next_text, cast, speakers)
+    row = apply_labels(paragraph, labels, lookup, *neighbours)
+    return classify_speakers(classifier, row, paragraph, previous, next_text, cast, lookup, neighbours)
 
 
 def run_attribute(args):
@@ -373,22 +397,12 @@ def run_attribute(args):
             continue
         window = segments[max(0, position - CONTEXT_PARAGRAPHS) : position]
         previous = [done[p.paragraph] for p in window if p.paragraph in done]
-        has_dialogue = any(s.kind == "dialogue" for s in paragraph.spans)
         following = segments[position + 1] if position + 1 < len(segments) else None
-        next_text = following.text if following else ""
         neighbours = (segments[position - 1] if position else None, following)
-        if not has_dialogue:
-            labels = narration_only_labels(paragraph)
-        else:
-            client = client or client_from(args)
-            with timer(f"Paragraph {position + 1}/{len(segments)}"):
-                labels = ask_labels(client, paragraph, previous, next_text, cast, speakers)
-
-        row = apply_labels(paragraph, labels, lookup, *neighbours)
-        scored = {}
-        if has_dialogue:
-            classifier = LlamaChoiceClassifier(args.llm_url, args.model)
-            row, scored = classify_speakers(classifier, row, paragraph, previous, next_text, cast, lookup, neighbours)
+        client = client or (client_from(args) if any(s.kind == "dialogue" for s in paragraph.spans) else None)
+        with timer(f"Paragraph {position + 1}/{len(segments)}"):
+            row, scored = attribute_paragraph(client, LlamaChoiceClassifier(args.llm_url, args.model), paragraph,
+                                              previous, neighbours, cast, lookup)
         for span in [s for s in row.spans if s.needs_review and s.suggested is None]:
             span_question = review.question(row, span.id, speakers, context_for(previous), scored.get(span.id, {}))
             row = asker.ask(span_question, lambda answer: review.resolve(row, span_question, answer))

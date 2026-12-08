@@ -226,7 +226,7 @@ button, .button { cursor: pointer; background: var(--panel); text-decoration: no
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { background: var(--warn); border-color: var(--warn); color: #fff; }
 button.small, .button.small { padding: 2px 8px; font-size: 13px; }
-button.icon { padding: 1px 8px; background: none; }
+button.icon, .button.icon { padding: 1px 8px; background: none; }
 input.narrow { width: 5em; }
 label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
 label.inline { flex-direction: row; align-items: center; gap: 6px; }

@@ -47,7 +47,7 @@ def clean_system(options: CleanOptions) -> str:
 # A paragraph as ingest leaves it, with no model: a script line as its label and quoted speech, anything else with its
 # dialogue quoted.
 def ingest(paragraph: Paragraph) -> str:
-    return paragraph.line.quoted() if paragraph.line else quote_dialogue(paragraph.text)
+    return quote_dialogue(paragraph.line.quoted() if paragraph.line else paragraph.text)
 
 
 # Marks every line a character says or thinks with double quotes, so segment makes it dialogue: quotes that came
@@ -104,6 +104,10 @@ def cleanup_problems(original: str, cleaned: list[str]) -> list[str]:
     before, after = len(original.split()), len(text.split())
     if not MIN_LENGTH_RATIO * before <= after <= MAX_LENGTH_RATIO * before:
         problems.append(f"length changed from {before} to {after} words")
+
+    added = [b for b in "[]{}" if text.count(b) > original.count(b)]
+    if added:
+        problems.append(f"brackets or braces added: {' '.join(added)}")
 
     if _SINGLE_QUOTED_DIALOGUE_RE.search(text):
         problems.append("dialogue still in single quotes")

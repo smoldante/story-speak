@@ -16,6 +16,7 @@ from story_speak.core.schema import (
     SegmentedParagraph,
     Span,
 )
+from story_speak.text.script_lines import label_of
 
 CONTEXT_PARAGRAPHS = 3
 
@@ -105,7 +106,7 @@ def cast_prompt(excerpt: str, known: list[Character]) -> str:
     return f"{found}Excerpt:\n\n{excerpt}"
 
 
-# The first person of a joined name ("Steve and the chemistry set" -> "Steve"); a name never holds two.
+# The first person of a joined name ("Hugh and the violin" -> "Hugh"); a name never holds two.
 def _first_person(name: str) -> str:
     return re.split(r"\s+(?:and|&)\s+", name.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
 
@@ -259,7 +260,7 @@ _INVERTED_TAG_RE = re.compile(rf"^{_LEAD}{SPEECH_VERBS}\s+{_WHO}{_TRAIL}")
 _ACTION_TAG_RE = re.compile(rf"^{_LEAD}{_WHO}\s+(?P<action>[^,]+?),?\s+and\s+{SPEECH_VERBS}{_OBJECT}{_ADVERB}{_TRAIL}")
 _COLON_TAG_RE = re.compile(rf"^{_LEAD}{_WHO}{_ADVERB}\s+{SPEECH_VERBS}\b[^:\"“]*:\s*$")
 _SENTENCE_GAP_RE =re.compile(r"(?:(?<=[.!?…])|(?<=[.!?…][\"”’']))\s+")
-_LEADS_IN = (":", ",")
+_LEADS_IN = (":", ",", "—", "–", "--")
 
 
 def _speaker_of(who: str, lookup: dict[str, str]) -> str | None:
@@ -302,7 +303,47 @@ def _leads_in(span: Span) -> bool:
     return span.kind == "narration" and span.text.rstrip().endswith(_LEADS_IN)
 
 
-# Reads "I said," / "Holmes replied." / "He smiled and said," next to a quote: who spoke, and what to do with the tag.
+_DIRECTION_DELIVERIES = {
+    "angry": "angry", "angrily": "angry", "furious": "angry", "furiously": "angry", "fiercely": "angry",
+    "sharply": "angry", "indignantly": "angry", "shouting": "angry",
+    "softly": "tender", "quietly": "tender", "gently": "tender", "tenderly": "tender", "sadly": "tender",
+    "whispering": "tender", "whispers": "tender", "sorrowfully": "tender",
+    "amused": "amused", "laughing": "amused", "laughs": "amused", "smiling": "amused", "airily": "amused",
+    "lightly": "amused", "cheerfully": "amused",
+    "excitedly": "excited", "eagerly": "excited", "excited": "excited", "hysterical": "excited", "hysterically": "excited",
+    "curious": "curious", "curiously": "curious", "interest": "curious", "puzzled": "curious", "wondering": "curious",
+    "sternly": "commanding", "commanding": "commanding", "firmly": "commanding", "overbearing": "commanding",
+    "flirtatiously": "flirty", "coyly": "flirty", "archly": "flirty",
+}
+
+
+def _direction_delivery(direction: str) -> str | None:
+    words = re.findall(r"[a-z]+", direction.lower())
+    return next((_DIRECTION_DELIVERIES[w] for w in words if w in _DIRECTION_DELIVERIES), None)
+
+
+def _label_speaker(name: str, lookup: dict[str, str]) -> str | None:
+    folded = name.lower()
+    unprefixed = re.sub(r"^(?:the|a|an) ", "", folded)
+    return lookup.get(folded) or lookup.get(unprefixed) or lookup.get(folded.split()[-1])
+
+
+# A script line's label leading its paragraph ("BETH (quietly):" then the quote): its speaker from the cast, the label
+# dropped, and a delivery from words in its direction. Gives the speaker (None when the cast lacks it, so the line goes
+# to review), the label's span id, and the fields.
+def _label_rule(spans: list[Span], lookup: dict[str, str]) -> tuple[str | None, str, dict[str, str]] | None:
+    if len(spans) < 2 or spans[0].kind != "narration" or spans[1].kind != "dialogue":
+        return None
+    label = label_of(spans[0].text)
+    if not label:
+        return None
+    name, direction = label
+    delivery = _direction_delivery(direction)
+    return _label_speaker(name, lookup), spans[0].id, {"delivery": delivery} if delivery else {}
+
+
+# Reads "I said," / "Holmes replied." / "He smiled and said," next to a quote, and a script label ("BETH:"): who spoke,
+# and what to do with the tag.
 # Narration ending in "said:" or "said," reaches across into the paragraph before or after when the quote is there, as
 # in a story that sets "Then Holmes said:" on its own line. A sound in the tag ("Mary giggled.") becomes an event tag
 # on the line, leading it when the tag comes first and trailing it otherwise, keyed by dialogue span id as the fields it sets.
@@ -315,8 +356,15 @@ def attribution_rules(
     lead = before.spans[-1] if before and before.spans and own and own[0].kind == "dialogue" and _leads_in(before.spans[-1]) else None
     follow = after.spans[0] if after and after.spans and own and _leads_in(own[-1]) and after.spans[0].kind == "dialogue" else None
     spans = [*([lead] if lead else []), *own, *([follow] if follow else [])]
+    labelled = _label_rule(own, lookup)
+    if labelled:
+        speaker, label_id, fields = labelled
+        actions[label_id] = ("drop", "")
+        speakers[own[1].id] = speaker or UNKNOWN
+        sounds.update({own[1].id: fields} if fields else {})
+    labelled_ids = {own[1].id} if labelled else set()
     for index, span in enumerate(spans):
-        if span.kind != "narration":
+        if span.kind != "narration" or span.id in actions:
             continue
         quote_after = index + 1 < len(spans) and spans[index + 1].kind == "dialogue"
         read = _read_tag(span.text, quote_after and _leads_in(span))
@@ -325,9 +373,15 @@ def attribution_rules(
         match, tag, head = read
         targets = _attributed_dialogue(spans, index)
         speaker = _speaker_of(match.group("who"), lookup)
+        sound = _SOUND_RE.search(match.string) if tag and not head else None
+        if not targets and speaker and sound:
+            who = _speaker_for_pronoun(NARRATOR, lookup) if speaker == PRONOUN else speaker
+            actions[span.id] = ("rewrite", "")
+            sounds[span.id] = {"speaker": who, "text": "", "tags": [_SOUND_VERBS[sound.group()]], "needs_review": who == UNKNOWN}
+            continue
         if not targets or not speaker:
             continue
-        speakers.update({target: speaker for target in targets})
+        speakers.update({target: speaker for target in targets if target not in labelled_ids})
         actions[span.id] = _tag_action(match, tag, head)
         sound = _SOUND_RE.search(match.string, 0 if tag else match.end("action"))
         if sound:

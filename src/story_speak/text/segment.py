@@ -9,6 +9,7 @@ _CLOSING_QUOTE = {'"': '"', "“": "”"}
 _LEADING_PUNCT = " ,;:.!?-—–"
 _SPEECH_PUNCT_RE = re.compile(r"[.,;:!?…—–]|-\s*$")
 _TERM_MAX_WORDS = 3
+_ACTION_RE = re.compile(r"[_*]?\((?P<action>(?:(?:He|She|They)\s|[A-Z][a-z]+\s+[a-z]+ed\b)[^()]*)\)[_*]?")
 _INDENTED_RE = re.compile(r"^[ \t]+\S")
 _MID_SENTENCE_RE = re.compile(r"[\w,;-]$")
 _SENTENCE_END_RE = re.compile(r"""(?:[.!?…:][\"”'’)\]*]*|[-—–]+[\"”'’])$""")
@@ -80,6 +81,18 @@ def _is_quoted_term(quoted: str, before: str) -> bool:
     return len(quoted.split()) <= _TERM_MAX_WORDS and not _SPEECH_PUNCT_RE.search(words)
 
 
+# A stage action the author set in parentheses inside a quote ("chess (She smiled), but") is narration: one opening with
+# a third-person pronoun, or with a name and a past-tense verb ("Ann rolled"). Other parentheses are spoken asides.
+def _split_actions(dialogue: str) -> list[tuple[SpanKind, str]]:
+    pieces: list[tuple[SpanKind, str]] = []
+    start = 0
+    for match in _ACTION_RE.finditer(dialogue):
+        pieces.extend([("dialogue", dialogue[start:match.start()]), ("narration", match.group("action"))])
+        start = match.end()
+    pieces.append(("dialogue", dialogue[start:]))
+    return pieces
+
+
 # Splits a paragraph into narration and dialogue spans at quotation marks; quoted terms stay in the narration and a
 # straight quote after a digit is an inch mark (5'-4").
 def split_spans(paragraph: str, paragraph_index: int) -> list[Span]:
@@ -100,7 +113,13 @@ def split_spans(paragraph: str, paragraph_index: int) -> list[Span]:
     else:
         pieces.append(("narration", paragraph[start:]))
 
+    split: list[tuple[SpanKind, str]] = []
+    for kind, text in pieces:
+        if kind == "dialogue":
+            split.extend(_split_actions(text))
+        else:
+            split.append((kind, text))
     kept: list[tuple[SpanKind, str]] = [
-        (kind, text.lstrip(_LEADING_PUNCT).rstrip()) for kind, text in pieces if _HAS_WORD_RE.search(text)
+        (kind, text.lstrip(_LEADING_PUNCT).rstrip()) for kind, text in split if _HAS_WORD_RE.search(text)
     ]
     return [Span(id=f"p{paragraph_index}s{n}", kind=kind, text=text) for n, (kind, text) in enumerate(kept)]

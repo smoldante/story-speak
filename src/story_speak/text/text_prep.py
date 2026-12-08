@@ -226,13 +226,17 @@ def _voice_runs(
         if span.action == "drop":
             continue
         text = soften_capitals(span.text)
-        spoken = sentences(smooth_stutters(sound_tags(text)) if span.kind == "dialogue" else text)
+        sounds = [*span.tags, *span.end_tags]
+        if not text.strip():
+            spoken = [" ".join(sounds)] if sounds else []
+        else:
+            spoken = sentences(smooth_stutters(sound_tags(text)) if span.kind == "dialogue" else text)
+            if spoken and span.tags:
+                spoken[0] = f"{' '.join(span.tags)} {spoken[0]}"
+            if spoken and span.end_tags:
+                spoken[-1] = f"{spoken[-1]} {' '.join(span.end_tags)}"
         if not spoken:
             continue
-        if span.tags:
-            spoken[0] = f"{' '.join(span.tags)} {spoken[0]}"
-        if span.end_tags:
-            spoken[-1] = f"{spoken[-1]} {' '.join(span.end_tags)}"
         parts = [ChunkPart(span_id=span.id, text=sentence) for sentence in spoken]
         if runs and runs[-1][:3] == (span.speaker, span.delivery, span.kind):
             runs[-1][3].extend(parts)

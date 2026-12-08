@@ -1,4 +1,4 @@
-{% from "_macros.html" import note_line, jump_links, result_link %}
+{% from "_macros.html" import note_line, jump_links, result_link, playground_link %}
 {% set card_url = "/story/" ~ name|urlencode ~ "/clean/" ~ row.paragraph %}
 {% set busy = row.paragraph in cleaning|default([]) %}
 <section class="card{{ ' flagged' if row.problems }}{{ ' target' if at == row.paragraph }}" id="clean-{{ row.paragraph }}"
@@ -7,6 +7,7 @@
     <div class="head">{{ result_link(name, "clean", row.paragraph, "Paragraph " ~ row.paragraph) }} {% for p in row.problems %}<span class="badge warn">{{ p }}</span>{% endfor %}
       {% if busy %}<span class="badge rendering">cleaning…</span>{% endif %}
       {{ jump_links(name, "clean", segment_of.get(row.paragraph), row.paragraph) }}</div>
+    {{ playground_link(name, {"original": row.paragraph}) }}
     {% if chapter_at is defined and row.paragraph not in chapter_at %}<button class="small" hx-post="/story/{{ name|urlencode }}/chapters/start"
       hx-vals='{"start": "{{ row.paragraph }}"}' hx-target="next .note-slot" hx-swap="innerHTML"
       title="Starts a new chapter at this paragraph; the chapter it was in ends just before it">Start a chapter here</button><span class="note-slot"></span>{% endif %}

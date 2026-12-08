@@ -69,7 +69,7 @@ def test_new_stories_clean_without_a_model_and_script_lines_never_reach_it(tmp_p
     story.write_clean_options(story.clean_options().model_copy(update={"copy_edit": True}))
     clean(story_file, story.work, only="0-4")
 
-    assert plain == [["teh cat sat."], ['Beth: "Hello there!"'], ['Tom: "Hi."'], ["Beth: \"'Bye,' she says.\""], ["teh dog ran."]]
+    assert plain == [["teh cat sat."], ['Beth: "Hello there!"'], ['Tom: "Hi."'], ['Beth: "Bye," she says.'], ["teh dog ran."]]
     assert calls_without_copy_edit == 0
     assert cleaner.cleaned == ["teh cat sat.", "teh dog ran."] and story.cleaned()[0].cleaned == ["the cat sat."]
     assert Story(tmp_path / "older").clean_options().copy_edit

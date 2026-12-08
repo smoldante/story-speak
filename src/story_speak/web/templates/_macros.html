@@ -109,6 +109,22 @@
 
 {# Links to one paragraph on the other text tabs: paragraph is its number on Segments, Script and Chunks, clean its
    number on the Clean tab (clean can split a paragraph, so the two drift apart). #}
+{# A ⚑ link opening this paragraph in the playground, in a new tab, with every box loaded from the story. #}
+{% macro playground_link(name, query) %}<a class="button icon" href="/debug/playground?{{ dict(story=name, **query)|qs }}" target="_blank"
+  title="Open in the playground: every step's box loaded from this paragraph, to run again and edit">⚑</a>{% endmacro %}
+
+{# A {} button opening the paragraph's records as stored, each under its heading, in a modal. #}
+{% macro raw_view(id, title, records) %}
+<button type="button" class="icon" onclick="document.getElementById('{{ id }}').showModal()" title="{{ title }}">{}</button>
+<dialog class="log-dialog" id="{{ id }}">
+  {% for heading, record in records %}<h3>{{ heading }}</h3><pre class="log">{{ record.model_dump_json(indent=2) }}</pre>{% endfor %}
+  <div class="row">
+    <button type="button" onclick="copyLog(this)" title="Copies the JSON shown here{{ ', every record one after another' if records|length > 1 }}">Copy to clipboard</button>
+    <form method="dialog" id="{{ id }}-close"><button>Close</button></form>
+  </div>
+</dialog>
+{% endmacro %}
+
 {% macro jump_links(name, here, paragraph, clean, shown_elsewhere=()) %}
 <span class="jumps">{% for t in ["clean", "segments", "script", "chunks"] if t != here and t not in shown_elsewhere %}{% set n = clean if t == "clean" else paragraph %}
   {% if n is not none %}<a href="/story/{{ name|urlencode }}/{{ t }}?at={{ n }}" title="This paragraph on the {{ t|capitalize }} tab">{{ t }}</a>{% endif %}{% endfor %}
@@ -179,6 +195,8 @@
       <select name="speaker" title="Who says this line" style="color: {{ speaker_color(span.speaker, speakers) }}">
         {% for s in speakers + ([unknown] if unknown not in speakers else []) %}<option value="{{ s }}"{{ ' selected' if s == span.speaker }}>{{ speaker_label(s, narrator_name) }}</option>{% endfor %}
       </select>
+      {% elif span.speaker != narrator %}<input type="hidden" name="speaker" value="{{ span.speaker }}"><span class="narrating"
+        style="color: {{ speaker_color(span.speaker, speakers) }}" title="Narration that was only {{ speaker_label(span.speaker, narrator_name) }}'s sound, heard in their voice instead of read">{{ speaker_label(span.speaker, narrator_name) }} · sound</span>
       {% else %}<input type="hidden" name="speaker" value="{{ narrator }}"><span class="narrating" title="Narration is always read by the narrator">{{ narrator }}</span>{% endif %}
       <select name="delivery" title="How it's said">
         {% for d in deliveries %}<option {{ 'selected' if d == span.delivery }}>{{ d }}</option>{% endfor %}

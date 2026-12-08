@@ -16,6 +16,22 @@ def test_interrupted_dialogue_alternates_with_attribution():
     assert [s.id for s in spans] == ["p3s0", "p3s1", "p3s2"]
 
 
+# Catches a stage action the author put in parentheses inside a quote ("chess (She smiled…), but") read aloud in the
+# speaker's voice, or a spoken aside in parentheses ("(well, sort of)") taken out of the speech.
+def test_a_parenthetical_action_inside_a_quote_is_narration_but_a_spoken_aside_is_not():
+    assert spans_of('She said, "I used to be awful at chess (She smiled while setting out the board), '
+                    'but I practised all winter!"') == [
+        ("narration", "She said,"),
+        ("dialogue", "I used to be awful at chess"),
+        ("narration", "She smiled while setting out the board"),
+        ("dialogue", "but I practised all winter!"),
+    ]
+    assert spans_of('"Fine (Ann rolled her eyes). Go."') == [
+        ("dialogue", "Fine"), ("narration", "Ann rolled her eyes"), ("dialogue", "Go.")]
+    assert spans_of('"I went (well, sort of) to the store. (Maybe not.)"') == [
+        ("dialogue", "I went (well, sort of) to the store. (Maybe not.)")]
+
+
 def test_unclosed_quote_runs_to_paragraph_end():
     assert spans_of('He turned. "Wait, I kept walking and the road went on') == [
         ("narration", "He turned."),

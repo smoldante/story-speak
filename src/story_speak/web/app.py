@@ -49,7 +49,9 @@ from story_speak.cast.reviews import REVIEWS, StoryFiles, answer_question, edit_
 from story_speak.core.schema import (
     BRANCH_SEP, CAST, CHAPTER_SUGGESTIONS, DELIVERIES, EQ_PRESET_NOTES, EVENT_TAGS, NARRATOR, ORIGINAL, PASSES, STORY_AUDIO, UNKNOWN, Answer, AttributedParagraph, Cast, Chapters, CleanOptions, Eq, Narrator,
     GLIDES, MAX_STRENGTH, NO_EFFECT, Pronunciations, SegmentEdit, SegmentedParagraph, SpanKind, VoiceEffect,
+    ENGINE_TEXT_PLANS, NEW_STORY_CLEAN_OPTIONS,
 )
+from story_speak.tools import playground as playground_steps
 from story_speak.cast.carry_over import carry_script
 from story_speak.cast.script_edits import answer_suggestion, edit_segment, edit_span, is_speech, not_speech, reassign_lines, resplit, set_sound, set_speaker
 from story_speak.web.server import open_story, profiler, root, runner, services, settings
@@ -1557,6 +1559,75 @@ def databases_page(request: Request):
     folders = db_views.record_folders(root(), Path(settings().voices))
     return render_page(request, "databases.html", name=None,
                        databases=[db_views.database_summary(kind, folder) for kind, folder in folders])
+
+
+PLAYGROUND_BOXES = ("original", "cleaned", "segments", "script", "cast")
+
+
+def playground_page(request: Request, template: str, boxes: dict, options: CleanOptions, engine: str, story: str = "",
+                    paragraphs: str = "", chunks=None, notes=(), error: str = "") -> HTMLResponse:
+    return render_page(request, template, name=None, boxes=boxes, options=options, engine=engine, engines=list(ENGINE_TEXT_PLANS),
+                       story=story, paragraphs=paragraphs, chunks=chunks, notes=notes, error=error,
+                       stories=views.story_picker(root()),
+                       segment_rows=playground_steps.preview(boxes["segments"], SegmentedParagraph),
+                       script_rows=playground_steps.preview(boxes["script"], AttributedParagraph))
+
+
+# Pasted text through clean, segment, attribute and chunk one step at a time, each box editable, for debugging a case.
+# A story's segment paragraphs, or the ones an original paragraph became, come in already loaded (the cards' ⚑).
+@app.get("/debug/playground", response_class=HTMLResponse)
+def playground(request: Request, story: str = "", paragraphs: str = "", original: int | None = None):
+    boxes, options, engine = dict.fromkeys(PLAYGROUND_BOXES, ""), NEW_STORY_CLEAN_OPTIONS, next(iter(ENGINE_TEXT_PLANS))
+    if not story:
+        return playground_page(request, "playground.html", boxes, options, engine)
+    try:
+        opened = open_story(story)
+        engine = opened.render_settings().engine
+        if original is not None:
+            boxes, options, paragraphs = playground_steps.load_original(opened, original)
+        else:
+            numbers = parse_numbers(paragraphs, 0, 10**6, "paragraph")
+            boxes, options = playground_steps.load(opened, min(numbers), max(numbers))
+    except (ValueError, StoryError, HTTPException) as e:
+        detail = e.detail if isinstance(e, HTTPException) else str(e)
+        return playground_page(request, "playground.html", boxes, options, engine, story, paragraphs, error=str(detail))
+    return playground_page(request, "playground.html", boxes, options, engine, story, paragraphs)
+
+
+# Runs one step on the boxes as they are and gives the form back with the step's box filled; "load" fills every box
+# from a story's paragraphs.
+@app.post("/debug/playground", response_class=HTMLResponse)
+def playground_step(
+    request: Request, step: str = Form(...), original: str = Form(""), cleaned: str = Form(""), segments: str = Form(""),
+    script: str = Form(""), cast: str = Form(""), copy_edit: bool = Form(False), script_lines: bool = Form(False),
+    tone_exclamations: bool = Form(False), engine: str = Form(""), story: str = Form(""), paragraphs: str = Form(""),
+):
+    boxes = {"original": original, "cleaned": cleaned, "segments": segments, "script": script, "cast": cast}
+    options = CleanOptions(copy_edit=copy_edit, script_lines=script_lines, tone_exclamations=tone_exclamations)
+    models = playground_steps.Models(settings().llm_url, settings().llm_model)
+    chunks, notes = None, []
+    try:
+        if step == "load":
+            numbers = parse_numbers(paragraphs, 0, 10**6, "paragraph")
+            loaded, options = playground_steps.load(open_story(story), min(numbers), max(numbers))
+            boxes.update(loaded)
+        elif step == "clean":
+            result = playground_steps.clean(original, options, models)
+            boxes["cleaned"], notes = result.text, result.notes
+        elif step == "segment":
+            boxes["segments"] = playground_steps.segment(cleaned).text
+        elif step in ("attribute-rules", "attribute-model"):
+            result = playground_steps.attribute(segments, playground_steps.cast_from(cast),
+                                                models if step == "attribute-model" else None)
+            boxes["script"], notes = result.text, result.notes
+        elif step == "chunk":
+            chunks = playground_steps.chunk(script, engine)
+        else:
+            raise playground_steps.PlaygroundError(f"No step {step}.")
+    except (ValueError, StoryError, HTTPException) as e:
+        detail = e.detail if isinstance(e, HTTPException) else str(e)
+        return playground_page(request, "_playground.html", boxes, options, engine, story, paragraphs, error=str(detail))
+    return playground_page(request, "_playground.html", boxes, options, engine, story, paragraphs, chunks, notes)
 
 
 def record_folder(kind: str, name: str) -> RecordFolder:
