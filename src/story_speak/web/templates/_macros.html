@@ -124,7 +124,7 @@
   <div class="row">
     <button type="button" onclick="copyLog(this)" title="Copies the JSON shown here, every record one after another">Copy to clipboard</button>
     {% if open_href %}<a class="button" href="{{ open_href }}">{{ open_label }}</a>{% endif %}
-    <form method="dialog" id="{{ id }}-close"><button>Close</button></form>
+    <button type="button" onclick="this.closest('dialog').close()">Close</button>
   </div>
 </dialog>
 {% endmacro %}

@@ -144,6 +144,7 @@ function setCastSort(select) {
   applyCastSort();
 }
 
+// Orders the cast cards by the saved sort, moving none already in order: a moved card's open modal loses its top layer.
 function applyCastSort() {
   const list = document.getElementById("cast-cards");
   if (!list) return;
@@ -154,7 +155,9 @@ function applyCastSort() {
   const rows = [...list.querySelectorAll(":scope > [data-name]")].map((card) => ({ card, cast: Number(card.dataset.cast) }));
   const pinned = rows.filter((row) => "pinned" in row.card.dataset);
   const rest = rows.filter((row) => !("pinned" in row.card.dataset)).sort(castSorts[sort]);
-  list.append(...pinned.map((row) => row.card), ...rest.map((row) => row.card));
+  const order = [...pinned, ...rest].map((row) => row.card);
+  if (order.every((card, i) => card === rows[i].card)) return;
+  list.append(...order);
 }
 
 document.addEventListener("DOMContentLoaded", applyCastSort);
