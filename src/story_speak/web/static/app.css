@@ -242,7 +242,7 @@ button.icon, .button.icon { padding: 1px 8px; background: none; }
 .found-paragraph.found { border-left-color: var(--accent); }
 .found-paragraph pre.log { white-space: pre-wrap; margin: 2px 0 0; }
 mark.name { background: #fde68a; }
-mark.line { background: #bfdbfe; }
+mark.line { background: none; color: inherit; text-decoration: underline 2px var(--accent); text-underline-offset: 3px; }
 button.link-button { padding: 0; border: none; background: none; font: inherit; text-decoration: underline; cursor: pointer; }
 input.narrow { width: 5em; }
 label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
