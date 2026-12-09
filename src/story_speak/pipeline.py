@@ -36,6 +36,7 @@ from story_speak.text.cleanup import (
     ingest,
     quote_dialogue,
     retry_prompt,
+    straight_quotes,
 )
 from story_speak.core.util import format_numbers, parse_numbers, progress, timer
 from story_speak.cast.questions import Asker
@@ -161,7 +162,7 @@ def clean_paragraph(client, original: str, previous: str, options: CleanOptions)
         except (ValueError, KeyError) as e:
             print(f"  Unusable reply: {e}")
             continue
-        cleaned = [p.strip() for p in cleaned if p.strip()]
+        cleaned = [straight_quotes(p).strip() for p in cleaned if p.strip()]
         problems = cleanup_problems(text, cleaned)
         if best is None or len(problems) < len(best[1]):
             best = (cleaned, problems)

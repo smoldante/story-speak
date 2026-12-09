@@ -16,6 +16,7 @@ _NOT_SPEAKERS = {"NOTE", "CHAPTER", "PART", "BOOK", "ACT", "SCENE", "WARNING", "
                  "EPILOGUE", "INTERLUDE", "THE END", "DEAR", "SUBJECT", "TO", "FROM", "DATE", "RE"}
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
 _QUOTED_RE = re.compile(r"^[\"“'‘]")
+_INNER_QUOTE_PAIR_RE = re.compile(r'["“”„‟«»]([^"“”„‟«»]*)["“”„‟«»]')
 
 
 # One spoken line of a script: who says it (the label as written), a stage direction for it, and what's said.
@@ -32,8 +33,12 @@ class ScriptLine:
     def text(self) -> str:
         return f"{self._head()}: {self.speech}"
 
+    # The line with its speech in double quotes, any quote inside it nested as single quotes.
     def quoted(self) -> str:
-        return self.text if _QUOTED_RE.search(self.speech) else f'{self._head()}: "{self.speech}"'
+        if _QUOTED_RE.search(self.speech):
+            return self.text
+        speech = _INNER_QUOTE_PAIR_RE.sub(r"‘\1’", self.speech)
+        return f'{self._head()}: "{speech}"'
 
 
 # A paragraph of the original, and the script line it is, if it's one.

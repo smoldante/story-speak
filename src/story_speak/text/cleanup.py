@@ -11,6 +11,7 @@ _DOUBLE_QUOTED_RE = re.compile(r'("[^"]*")')
 _SINGLE_QUOTE_PAIR_RE = re.compile(r"(?<![^\s(:;,—-])['‘](?=\S)(.+?)(?<=[.,!?…-])['’](?=\s|$|[)\].,;:!?—-])")
 _BRACKETED_THOUGHT_RE = re.compile(r"<(?=\S)([^<>]+?)(?<=\S)>")
 _GARBLED_APOSTROPHE_RE = re.compile(r"(?<=[A-Za-z])\?(?=[A-Za-z])")
+_STRAIGHT_DOUBLE_QUOTES = str.maketrans(dict.fromkeys("“”„‟«»″＂〝〞", '"'))
 _LINE_END = ",.!?…—-"
 _AFTER_LINE = ")].,;:—-"
 LOST_QUOTES = "dialogue lost its quotes"
@@ -50,10 +51,15 @@ def ingest(paragraph: Paragraph) -> str:
     return quote_dialogue(paragraph.line.quoted() if paragraph.line else paragraph.text)
 
 
-# Marks every line a character says or thinks with double quotes, so segment makes it dialogue: quotes that came
-# through as "?", <bracketed> thoughts, then 'single-quoted' lines.
+# Marks every line a character says or thinks with straight double quotes, so segment makes it dialogue: curly and
+# angled quotes straightened, quotes that came through as "?", <bracketed> thoughts, then 'single-quoted' lines.
 def quote_dialogue(text: str) -> str:
-    return convert_single_quotes(_BRACKETED_THOUGHT_RE.sub(r'"\1"', repair_question_mark_quotes(text)))
+    return convert_single_quotes(_BRACKETED_THOUGHT_RE.sub(r'"\1"', repair_question_mark_quotes(straight_quotes(text))))
+
+
+# Curly, low and angled double quotes (“ ” „ « ») as straight ones, whichever way they face.
+def straight_quotes(text: str) -> str:
+    return text.translate(_STRAIGHT_DOUBLE_QUOTES)
 
 
 # Curly quotes and apostrophes that came through as "?" when the story was saved without them: a "?" between letters is

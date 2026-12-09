@@ -33,6 +33,15 @@ def test_quotes_and_apostrophes_garbled_into_question_marks_are_repaired():
     assert quote_dialogue("?Wait, he said, and left.") == "?Wait, he said, and left."
 
 
+# Catches curly, low or angled double quotes left for segment, which then misses a line whose marks face the wrong way
+# (”Umm” I stalled) or are guillemets, and single quotes inside them read as a line of their own.
+def test_curly_and_angled_double_quotes_become_straight():
+    cleaned = quote_dialogue("”Umm” I stalled. «Fine,» she said. „Go‟ he said. “He said 'Stop!' to me.”")
+
+    assert cleaned == "\"Umm\" I stalled. \"Fine,\" she said. \"Go\" he said. \"He said 'Stop!' to me.\""
+    assert [s.kind for s in split_spans(cleaned, 0)][:4] == ["dialogue", "narration", "dialogue", "narration"]
+
+
 def test_single_quoted_dialogue_becomes_double_quoted_but_apostrophes_stay():
     assert convert_single_quotes("I said 'My dear Holmes, this is too much!' He laughed.") == (
         'I said "My dear Holmes, this is too much!" He laughed.'

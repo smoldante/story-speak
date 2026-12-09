@@ -63,6 +63,17 @@ def test_quoted_term_may_end_with_the_sentence_stop():
     ]
 
 
+# Catches a short unpunctuated line opening the paragraph or a sentence ("Umm" I stalled.) left in the narration as a
+# quoted term.
+def test_a_bare_quote_opening_a_sentence_is_a_line():
+    assert spans_of('“Umm” I stalled. He waited. “Well” I said.') == [
+        ("dialogue", "Umm"),
+        ("narration", "I stalled. He waited."),
+        ("dialogue", "Well"),
+        ("narration", "I said."),
+    ]
+
+
 # Catches a short line broken off with a hyphen read as a quoted term and left in the narration, while a hyphen inside
 # a term keeps it one.
 def test_a_line_broken_off_with_a_hyphen_is_dialogue():
