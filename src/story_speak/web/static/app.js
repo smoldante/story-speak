@@ -540,3 +540,11 @@ const markServicesUp = () => {
 document.addEventListener("htmx:afterSettle", (event) => {
   if (event.target.closest?.(".service-icons")) markServicesUp();
 });
+
+// Names the ticked speakers on their picker, since a search only redraws the list, then searches with them.
+function pickSpeakers(box) {
+  const pick = box.closest("details");
+  const names = [...pick.querySelectorAll("input:checked")].map((input) => input.parentElement.textContent.trim());
+  pick.querySelector("summary").textContent = `${names.length ? names.join(", ") : "all speakers"} ▾`;
+  box.form.requestSubmit();
+}

@@ -106,6 +106,25 @@ def effect_users(work_root: Path, name: str) -> list[str]:
     return users + ([f"the effect{'s' if len(stackers) > 1 else ''} {', '.join(stackers)}, stacked"] if stackers else [])
 
 
+# Points every story's voice changes and cast effects (narrator and characters) at a renamed effect's new name.
+def rename_effect_in_stories(work_root: Path, old: str, new: str):
+    swap = lambda effect: new if effect == old else effect
+    for story_name, _ in story_picker(work_root):
+        story = story_named(work_root, story_name)
+        changes = story.voice_changes()
+        if any(c.effect == old for c in changes):
+            story.write_voice_changes([c.model_copy(update={"effect": swap(c.effect)}) for c in changes])
+        if not story.has(CAST) or isinstance(story, Branch):
+            continue
+        cast = story.cast()
+        narrator = cast.narrator.model_copy(update={"base_effect": swap(cast.narrator.base_effect),
+                                                    "narration_effect": swap(cast.narrator.narration_effect)})
+        characters = [c.model_copy(update={"base_effect": swap(c.base_effect)}) for c in cast.characters]
+        renamed = cast.model_copy(update={"narrator": narrator, "characters": characters})
+        if renamed != cast:
+            story.write_cast(renamed)
+
+
 # The clips a draft can be tried on, as (clip, label): the narration that ships with story-speak, then every wav in the
 # voice library's voice folders.
 def sample_clips(library: Path) -> list[tuple[Path, str]]:

@@ -72,9 +72,11 @@
 
 
 {# A tab's own search; it swaps only #page-list, and keeps the tab's other filters (extra) across a search. #}
-{% macro search_box(name, tab, q, placeholder, extra={}, chapters=[]) %}
+{# speakers, as (value, label), adds a pick of speakers whose lines narrow the list; extra.speaker holds the picked. #}
+{% macro search_box(name, tab, q, placeholder, extra={}, chapters=[], speakers=[]) %}
 {% set url = "/story/" ~ name|urlencode ~ "/" ~ tab %}
 {% set picks_chapter = chapters|length > 1 %}
+{% set picked = extra.speaker or [] %}
 <form class="search" id="search-{{ tab }}" method="get" action="{{ url }}" hx-get="{{ url }}" hx-target="#page-list"
       hx-select="#page-list" hx-swap="outerHTML" hx-push-url="true">
   <input type="search" name="q" value="{{ q }}" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}">
@@ -82,16 +84,28 @@
     <option value="">all chapters</option>
     {% for c in chapters %}<option value="{{ c.number }}" {{ 'selected' if extra.chapter == c.number|string }}>{{ c.title }}</option>{% endfor %}
   </select>{% endif %}
-  {% for key, value in extra.items() if value and not (picks_chapter and key == "chapter") %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-  {% if q %}<a href="{{ url }}{{ '?' ~ extra|qs if extra|qs }}">clear</a>{% endif %}
+  {% if speakers %}<details class="menu speaker-pick" id="speaker-pick-{{ tab }}">
+    <summary title="Only paragraphs with a line one of these speakers says">{{ speakers|selectattr(0, "in", picked)|map(attribute=1)|join(", ") if picked else "all speakers" }} ▾</summary>
+    <div class="menu-panel">
+      {% for value, label in speakers %}<label class="inline"><input type="checkbox" name="speaker" value="{{ value }}" {{ 'checked' if value in picked }}
+        onchange="pickSpeakers(this)"> {{ label }}</label>{% endfor %}
+      {% set rest = dict(extra, q=q, speaker=[])|qs %}
+      {% if picked %}<a href="{{ url }}{{ '?' ~ rest if rest }}">all speakers</a>{% endif %}
+    </div>
+  </details>{% endif %}
+  {% for key, value in extra.items() if value and not (picks_chapter and key == "chapter") and not (speakers and key == "speaker") %}
+    {% for each in (value if value is not string and value is iterable else [value]) %}<input type="hidden" name="{{ key }}" value="{{ each }}">{% endfor %}
+  {% endfor %}
+  {% set cleared = dict(extra, speaker=[])|qs %}
+  {% if q or picked %}<a href="{{ url }}{{ '?' ~ cleared if cleared }}">clear</a>{% endif %}
 </form>
 {% endmacro %}
 
 
 {# A count chip that narrows a tab's list to what needs doing (?show=value), keeping the search and chapter; click it
    again to show everything. A page load, not a partial swap, so the chip and the search box's filter stay in step. #}
-{% macro show_chip(value, label, count, show, q, chapter, title, attention=true) %}
-{% set href = "?" ~ {'q': q, 'show': '' if show == value else value, 'chapter': chapter}|qs %}
+{% macro show_chip(value, label, count, show, q, chapter, title, attention=true, extra={}) %}
+{% set href = "?" ~ dict(extra, q=q, show='' if show == value else value, chapter=chapter)|qs %}
 <a class="chip{{ ' active' if show == value }}{{ ' attention' if attention and count and show != value }}" href="{{ href }}" title="{{ title }}"><b>{{ label }}</b> {{ count }}</a>
 {% endmacro %}
 

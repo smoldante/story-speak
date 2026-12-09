@@ -306,10 +306,24 @@ def paragraph_cards(story: Story) -> dict:
     }
 
 
-def script_rows(story: Story, query: str) -> list[AttributedParagraph]:
+# The script's paragraphs matching the search and, given speakers, with a line any of them says that isn't skipped; the
+# narrator counts on the lines they speak, not narration, which is in nearly every paragraph.
+def script_rows(story: Story, query: str, speakers: set[str] | None = None) -> list[AttributedParagraph]:
     spoken_as = narrator_name(cast_of(story))
     searched = lambda s: f"{spoken_as if s.speaker == NARRATOR and s.kind == 'dialogue' else ''} {s.speaker} {s.source} {s.text}"
-    return [r for r in story.attributed() if matches(query, *map(searched, r.spans))]
+    says = lambda s: s.action != "drop" and s.speaker in (speakers or ()) and (s.speaker != NARRATOR or s.kind == "dialogue")
+    return [r for r in story.attributed() if matches(query, *map(searched, r.spans)) and (not speakers or any(map(says, r.spans)))]
+
+
+# The speakers the Script tab can filter by, as (value, label): the cast, the narrator on their spoken lines, unknown
+# when a line has no speaker yet, and any picked speaker no longer in the cast, so the pick can still be taken off.
+def script_speaker_options(story: Story, picked: list[str]) -> list[tuple[str, str]]:
+    cast = cast_of(story)
+    options = [(NARRATOR, f"{narrator_name(cast)} (spoken lines)"), *((c.name, c.name) for c in (cast.characters if cast else []))]
+    if any(s.speaker == UNKNOWN for row in story.attributed() for s in row.spans):
+        options.append((UNKNOWN, UNKNOWN))
+    known = {value for value, _ in options}
+    return options + [(name, f"{name} (not in the cast)") for name in picked if name not in known]
 
 
 def find_span(story: Story, span_id: str) -> tuple[AttributedParagraph, AttributedSpan]:
@@ -653,7 +667,7 @@ def lines_by_story(story: Story) -> dict[str, list[tuple[str, int, str]]]:
     for owner, label in walk(story, MAIN_STORY):
         counts = Counter(s.speaker for row in owner.attributed() for s in row.spans if s.action != "drop")
         for speaker, count in counts.items():
-            where.setdefault(speaker, []).append((label, count, f"/story/{quote(owner.name)}/script?q={quote(speaker)}"))
+            where.setdefault(speaker, []).append((label, count, f"/story/{quote(owner.name)}/script?speaker={quote(speaker)}"))
     return where
 
 

@@ -332,12 +332,16 @@ def save_effect(library: EffectLibrary, effect: VoiceEffect, replacing: str = ""
         raise ValueError(f"There's already an effect called {effect.name}. Pick another name.")
     if replacing and not effect_named(library, replacing):
         raise ValueError(f"No effect called {replacing}. Refresh the Effects page.")
-    stackers = stacked_in(library, replacing) if replacing and effect.name != replacing else []
-    if stackers:
-        raise ValueError(f"{', '.join(stackers)} stack{'s' if len(stackers) == 1 else ''} {replacing}, so it can't be renamed. "
-                         "Save it under its name, or make a copy with the new name.")
-    effects = [effect if e.name == replacing else e for e in library.effects] if replacing else [*library.effects, effect]
-    return library.model_copy(update={"effects": effects})
+    if not replacing:
+        return library.model_copy(update={"effects": [*library.effects, effect]})
+    return library.model_copy(update={"effects": [effect if e.name == replacing else restacked(e, replacing, effect.name)
+                                                  for e in library.effects]})
+
+
+# The effect with its stack steps on old pointed at new instead.
+def restacked(effect: VoiceEffect, old: str, new: str) -> VoiceEffect:
+    steps = [s.model_copy(update={"effect": new}) if s.transform == "stack" and s.effect == old else s for s in effect.steps]
+    return effect.model_copy(update={"steps": steps})
 
 
 def delete_effect(library: EffectLibrary, name: str) -> EffectLibrary:

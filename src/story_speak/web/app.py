@@ -26,7 +26,7 @@ from story_speak.cast.cast_edits import (
     add_character, copy_cast, fold_into_narrator, merge_into, parse_sampling, remove_character, rename_character, set_color,
     update_speaker,
 )
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -134,7 +134,7 @@ def static_url(name: str) -> str:
 
 # A link's query, leaving out empty values and page 1 (the default); chapter 1 and other values of 1 stay.
 def query_string(params: dict) -> str:
-    return urlencode({k: v for k, v in params.items() if v not in (None, "") and not (k == "page" and v in (1, "1"))})
+    return urlencode({k: v for k, v in params.items() if v not in (None, "", []) and not (k == "page" and v in (1, "1"))}, doseq=True)
 
 
 # What a story page shows of a branch above its tabs: its title, the parent and chapter it follows; None for a story.
@@ -412,11 +412,12 @@ def lab_use_script(request: Request, name: str):
 # One tab of one story; every tab is a real URL, so refreshes, links and the back button keep their place.
 @app.get("/story/{name}/{tab}", response_class=HTMLResponse)
 def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1", topic: str = "", show: str = "",
-              state: str = "", at: int | None = None, chapter: str = ""):
+              state: str = "", at: int | None = None, chapter: str = "", speaker: list[str] = Query([])):
     if tab not in views.TABS:
         raise HTTPException(404, f"No tab “{tab}”. Use one of: {', '.join(views.TABS)}.")
     story = open_story(name)
     q, show, state, chapter = ("", "", "", "") if at is not None else (q.strip(), show, state, chapter.strip())
+    speaker = [] if at is not None else [s for s in speaker if s]
     try:
         within = views.chapter_filter(story, chapter)
     except ValueError as e:
@@ -452,10 +453,11 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
         context.update(cast_context(story))
     elif tab == "script":
         show = "review" if show == "review" else ""
-        rows = [r for r in views.script_rows(story, q) if segments is None or r.paragraph in segments]
+        rows = [r for r in views.script_rows(story, q, set(speaker)) if segments is None or r.paragraph in segments]
         to_review = views.script_to_review(story, rows)
         flagged = [r.paragraph for r in rows if r.paragraph in to_review]
         context.update(
+            speaker=speaker, speaker_options=views.script_speaker_options(story, speaker),
             page=paged([r for r in rows if r.paragraph in to_review] if show else rows), show=show, to_review=len(to_review),
             first_review=flagged[0] if flagged else None, next_review=dict(zip(flagged, flagged[1:])),
             speakers=views.speakers_of(views.cast_of(story)), chapter_at=views.chapter_segment_starts(story),
@@ -1809,7 +1811,7 @@ async def preview_effect_draft(request: Request):
     return HTMLResponse(f'<audio controls autoplay src="{media_url(heard)}" data-keep="{escape(str(form.get("sample", "")))}"></audio>')
 
 
-# Saves the draft over the effect it was opened on (or as a new one), refusing a rename while stories use the old name.
+# Saves the draft over the effect it was opened on (or as a new one); a rename carries through to every story using it.
 @app.post("/effects/save", response_class=HTMLResponse)
 async def save_effect_draft(request: Request):
     form = await request.form()
@@ -1819,13 +1821,11 @@ async def save_effect_draft(request: Request):
     except ValueError as e:
         return HTMLResponse(f'<p class="note error">{e}</p>', status_code=422)
     try:
-        users = effects_views.effect_users(Path(settings().work_root), original) if original and draft.name != original else []
-        if users:
-            raise ValueError(f"{original} is in use ({'; '.join(users)}), so it can't be renamed. Save it under its name, "
-                             "or make a copy with the new name.")
         save_library(save_effect(load_library(), draft, original))
     except ValueError as e:
         return effect_editor(request, draft, original, ("error", str(e)))
+    if original and draft.name != original:
+        effects_views.rename_effect_in_stories(Path(settings().work_root), original, draft.name)
     response = HTMLResponse("")
     response.headers["HX-Redirect"] = f"/effects?edit={quote(draft.name)}"
     return response

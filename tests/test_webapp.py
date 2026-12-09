@@ -993,8 +993,9 @@ def test_an_effect_can_be_tried_on_the_built_in_narration_with_no_voices(client,
 
 
 # Catches the Effects page losing a draft's steps as you edit it (a step added, moved, retyped or removed), a preview
-# not playing the draft as it stands, a saved effect not reaching the library or the Script tab's choices, a rename or
-# delete of an effect a story uses going through, and an unused one not deleting.
+# not playing the draft as it stands, a saved effect not reaching the library or the Script tab's choices, a rename
+# leaving a story's voice changes or cast on the old name, a delete of an effect a story uses going through, and an
+# unused one not deleting.
 def test_an_effect_is_built_step_by_step_previewed_and_saved(client, monkeypatch, tmp_path):
     http, work = client
     voices = tmp_path / "library"
@@ -1017,10 +1018,13 @@ def test_an_effect_is_built_step_by_step_previewed_and_saved(client, monkeypatch
     kept = effect_named(load_library(), "walkie-talkie")
     story = Story(work / "alpha")
     story.write_voice_changes([VoiceChange(paragraph=0, span_id="p0s0", speaker="Holmes", effect="walkie-talkie", strength=1)])
-    renamed = http.post("/effects/save", data={**draft, **steps, "original": "walkie-talkie", "name": "radio"}).text
-    in_use = http.post("/effects/delete", data={"effect": "walkie-talkie"}).text
+    cast = story.cast()
+    story.write_cast(cast.model_copy(update={"narrator": cast.narrator.model_copy(update={"narration_effect": "walkie-talkie"})}))
+    renamed = http.post("/effects/save", data={**draft, **steps, "original": "walkie-talkie", "name": "radio"})
+    in_use = http.post("/effects/delete", data={"effect": "radio"}).text
     story.write_voice_changes([])
-    deleted = http.post("/effects/delete", data={"effect": "walkie-talkie"})
+    story.write_cast(cast)
+    deleted = http.post("/effects/delete", data={"effect": "radio"})
 
     assert all(f'href="/effects?edit={e.name}"' in page for e in BUILT_IN)
     assert added.count('name="step_transform"') == 1 and 'name="step0_hz"' in added
@@ -1031,8 +1035,9 @@ def test_an_effect_is_built_step_by_step_previewed_and_saved(client, monkeypatch
     assert re.search(r'type="range" name="strength" min="-2.0" max="2.0" step="0.025" value="1.5"', widened)
     assert "Max strength goes from 1 (the chain as built) to 3, not 4" in too_far
     assert kept and kept.steps == [step("overdrive", drive=0.6), step("highpass", hz=500)] and kept.max_strength == 2
-    assert "can&#39;t be renamed" in renamed and "alpha: 1 voice change" in in_use
-    assert deleted.headers["HX-Redirect"] == "/effects" and effect_named(load_library(), "walkie-talkie") is None
+    assert renamed.headers["HX-Redirect"] == "/effects?edit=radio" and effect_named(load_library(), "walkie-talkie") is None
+    assert "alpha: 1 voice change; base effect of narrator's narration" in in_use
+    assert deleted.headers["HX-Redirect"] == "/effects" and effect_named(load_library(), "radio") is None
 
 
 # Catches Revert showing on an effect as saved (or hiding once a redraw changed it), and the strength slider or a
@@ -2135,3 +2140,27 @@ def test_found_in_opens_the_stretch_the_cast_pass_read_in_a_modal(client):
     assert re.search(r'class="found-paragraph found">\s*<a[^>]*>¶ 4<', found) and "names appear here" not in found
     assert "None of Sherlock's names appear here" in unnamed
     assert shown(older) == ["2", "3", "4", "5"] and nowhere.status_code == 404
+
+
+# Catches the speaker filter matching by text instead of who says a line, the narrator matching on narration (which is
+# in nearly every paragraph) instead of their spoken lines, two picks not adding up, the pick being lost by the review
+# chip or not shown ticked, a picked speaker no longer in the cast having no box to untick, and the Cast tab's lines
+# link searching the name as text instead of picking the speaker.
+def test_the_script_tab_shows_only_paragraphs_where_the_picked_speakers_say_a_line(client):
+    http, _ = client
+    shown = lambda page: re.findall(r'id="script-(\d+)"', page)
+
+    holmes = http.get("/story/alpha/script", params={"speaker": "Holmes"}).text
+    narrator = http.get("/story/alpha/script", params={"speaker": "narrator"}).text
+    both = http.get("/story/alpha/script", params={"speaker": ["Holmes", "narrator"]}).text
+    cast = http.get("/story/alpha/cast").text
+    gone = http.get("/story/alpha/script", params={"speaker": "Moriarty"}).text
+
+    assert (shown(holmes), shown(narrator), shown(both)) == (["0"], ["1"], ["0", "1"])
+    assert re.search(r'name="speaker" value="Moriarty" checked', gone) and "Moriarty (not in the cast) ▾" in gone
+    assert 'href="/story/alpha/script">all speakers</a>' in gone
+    assert 'href="/story/alpha/script">clear</a>' in gone
+    assert re.search(r'name="speaker" value="Holmes" checked', holmes) and not re.search(r'value="narrator" checked', holmes)
+    assert "Holmes ▾" in holmes and "narrator (spoken lines)" in holmes
+    assert re.search(r'class="chip[^"]*" href="\?[^"]*speaker=Holmes', holmes)
+    assert 'href="/story/alpha/script?speaker=Holmes"' in cast and "script?q=Holmes" not in cast

@@ -5,7 +5,7 @@ import soundfile as sf
 
 from story_speak.audio.effects import (
     BUILT_IN, delete_effect, effect_filters, effect_named, heard_effect, load_library, save_effect, save_library, scaled, step,
-    strength_problem,
+    stacked_in, strength_problem,
 )
 from story_speak.audio.processing import treated, trim
 from story_speak.audio.voice_changes import NARRATION_BASE, base_change, projected_effects
@@ -325,8 +325,8 @@ def test_a_step_runs_at_its_base_plus_how_far_it_follows_the_strength(tmp_path):
 
 
 # Catches a stacked effect not running its chain where the stack step sits, its steps' follows and base not composing
-# with the stack step's, a loop or a missing effect being saved, and an effect another stacks being renamed, deleted,
-# or not showing where it's stacked.
+# with the stack step's, a loop or a missing effect being saved, a rename leaving a stack on the old name or taking
+# another effect's name, an effect another stacks being deleted, or not showing where it's stacked.
 def test_an_effect_can_stack_another_live():
     stack = lambda name, **fields: step("volume").model_copy(update={"transform": "stack", "params": {}, "effect": name, **fields})
     library = save_effect(LIBRARY, VoiceEffect(name="call", steps=[step("volume", db=-3), stack("telephone", follows=0.5, base=0.5)]))
@@ -345,5 +345,7 @@ def test_an_effect_can_stack_another_live():
         save_effect(library, VoiceEffect(name="odd", steps=[stack("kazoo")]))
     with pytest.raises(ValueError, match="call stacks telephone"):
         delete_effect(library, "telephone")
-    with pytest.raises(ValueError, match="call stacks telephone, so it can't be renamed"):
-        save_effect(library, phone.model_copy(update={"name": "phone"}), "telephone")
+    renamed = save_effect(library, phone.model_copy(update={"name": "phone"}), "telephone")
+    assert stacked_in(renamed, "phone") == ["call"] and heard_effect(renamed, "call", 1) == spelled
+    with pytest.raises(ValueError, match="already an effect called call"):
+        save_effect(library, phone.model_copy(update={"name": "call"}), "telephone")
