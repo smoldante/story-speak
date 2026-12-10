@@ -27,6 +27,7 @@ from story_speak.cast.attribution import (
     speaking_characters,
 )
 from story_speak.cast.carry_over import carry_script
+from story_speak.cast.exchanges import resolve_exchanges
 from story_speak.cast.script_edits import keep_hand_edits
 from story_speak.core.profiler import run_profiled
 from story_speak.text.cleanup import (
@@ -410,25 +411,41 @@ def run_attribute(args):
         raise SystemExit(str(e))
     review = SpanReview()
     client = None
+    scores: dict[str, dict[str, float]] = {}
+    previous_of = lambda position: [done[p.paragraph] for p in segments[max(0, position - CONTEXT_PARAGRAPHS):position]
+                                    if p.paragraph in done]
 
     for position, paragraph in enumerate(segments):
         progress("Paragraph", position + 1, len(segments))
         if paragraph.paragraph not in todo:
             continue
-        window = segments[max(0, position - CONTEXT_PARAGRAPHS) : position]
-        previous = [done[p.paragraph] for p in window if p.paragraph in done]
         following = segments[position + 1] if position + 1 < len(segments) else None
         neighbours = (segments[position - 1] if position else None, following)
         client = client or (client_from(args) if any(s.kind == "dialogue" for s in paragraph.spans) else None)
         with timer(f"Paragraph {position + 1}/{len(segments)}"):
             row, scored = attribute_paragraph(client, LlamaChoiceClassifier(args.llm_url, args.model), paragraph,
-                                              previous, neighbours, cast, lookup)
+                                              previous_of(position), neighbours, cast, lookup)
         row = keep_hand_edits(row, done.get(paragraph.paragraph))
-        for span in [s for s in row.spans if s.needs_review and s.suggested is None]:
-            span_question = review.question(row, span.id, speakers, context_for(previous), scored.get(span.id, {}))
-            row = asker.ask(span_question, lambda answer: review.resolve(row, span_question, answer))
+        scores.update(scored)
         story.save_attributed(row)
         done[paragraph.paragraph] = row
+
+    exchanged = [row for row in resolve_exchanges(segments, done, lookup) if row.paragraph in todo]
+    for row in exchanged:
+        story.save_attributed(row)
+        done[row.paragraph] = row
+    print(f"Exchanges set or checked the speaker of lines in {len(exchanged)} paragraphs")
+
+    for position, paragraph in enumerate(segments):
+        row = done.get(paragraph.paragraph)
+        if paragraph.paragraph not in todo or row is None:
+            continue
+        for span in [s for s in row.spans if s.needs_review and s.suggested is None]:
+            span_question = review.question(row, span.id, speakers, context_for(previous_of(position)), scores.get(span.id, {}))
+            row = asker.ask(span_question, lambda answer: review.resolve(row, span_question, answer))
+        if row != done[paragraph.paragraph]:
+            story.save_attributed(row)
+            done[paragraph.paragraph] = row
 
     print(f"{len(done)} paragraphs attributed in {story.name}")
     report_open_questions(story)

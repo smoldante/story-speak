@@ -1,4 +1,4 @@
-# Exchanges (spec, not built)
+# Exchanges (steps 1 and 2 built, in `cast/exchanges.py`; the Script tab part isn't)
 
 Writers often leave a back-and-forth untagged once the two speakers are established:
 
@@ -57,7 +57,10 @@ An anchor is a line whose speaker is known, or known not to be someone:
   between them: someone spoke twice, or a third person spoke. The lines between those anchors go to review, with the
   break marked, and the rest of the run stays settled.
 - **The model as a second opinion:** the per-line labels still run. A line where the model disagrees with an
-  alternation that has anchors is flagged, not overridden. Agreement leaves the line settled.
+  alternation that has anchors takes the alternation's speaker. It goes to review only when it lies past the first or
+  last anchor, where alternation is projecting; between two agreeing anchors, alternation is final. Agreement leaves
+  the line settled. (Built this way rather than flag-only, because the model's usual failure is collapsing a whole run
+  onto one speaker, and flag-only would leave all of it wrong. On the Holmes run, every bracketed override was right.)
 
 Rules first, the model to break ties, and anything doubtful to review. That's the same order attribute already uses
 for tags.

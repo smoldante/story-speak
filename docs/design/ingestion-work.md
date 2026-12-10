@@ -66,6 +66,15 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
   lossy and machine-translated dash-dialogue needs it. Script lines never go to the model.
 - [ ] **Clean tab.** Done: the Copy-edit and Read script lines options. Still to do: a `script` chip on paragraphs in
   a run, a run summary ("script lines ¶ 40–72: Beth, Tom"), and a per-run dismiss.
+- [x] **Straight quotes.** Ingest and copy-edit's reply turn curly, low and angled double quotes (“ ” „ « ») into `"`,
+  whichever way they face, so segment pairs them. Quotes inside a script line's speech nest as single quotes.
+- [x] **Badly broken text.** Paragraph splitting joins a line broken off mid-sentence (ending in a comma, followed by
+  a lower-case or punctuation start) and splits where a closing quote meets an opening one. The **Ignore line breaks**
+  clean option (`CleanOptions.ignore_line_breaks`, `reflow_paragraphs`) reads the text as one stream of sentences: a
+  paragraph ends at a quote handoff or after 6 sentences, never inside a quote, and gives up on a quote that never
+  closes.
+- [x] **Bare lines opening a sentence.** A short unpunctuated quote that opens a paragraph or a sentence (`“Umm” I
+  stalled.`) is a line, not a quoted term. Terms inside a sentence (`genetic "keying"`) stay in the narration.
 
 ## Phase 3: attribution rules and context
 
@@ -76,11 +85,20 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
   model's; other directions are dropped with the label. A label the cast lacks leaves its line `unknown` and in review
   (the classifier doesn't guess it), so you add the character on the Cast tab and attribute again. All 79 labels in the
   script samples are read.
-- [ ] **Exchange detection and anchors.** Runs of 3 or more bare lines, a lead-in, and these anchors: tags, action
-  beats, vocatives, open-quote pairs and hand edits.
-- [ ] **Alternation.** Two parties, turns assigned outward from the anchors, a parity check, review only between
-  anchors that disagree, and the model's per-line labels as a second opinion. *Done when:* the Holmes error count drops
-  against phase 0.
+- [x] **Exchange detection and anchors** (`cast/exchanges.py`). Runs of turns with at least 3 bare lines, through one
+  short beat at a time, split at a third named speaker. Anchors: tags, action beats ("Holmes laughed."), vocatives
+  (cast names and aliases set off in the line, and "your …" title aliases), open-quote pairs as one turn, and hand
+  edits. Script lines never form exchanges.
+- [x] **Alternation.** Two parties (named in the text, then addressed, then attribute's most common labels, then the
+  speakers just before), turns assigned outward from the anchors, and review only between anchors that disagree.
+  `run_attribute` resolves exchanges after labelling every paragraph and before asking review questions. With the
+  model's failure imitated (every untagged line to one speaker), the Holmes sample goes from 31 to 2 of 71 wrong, both
+  in review (`tests/test_exchanges.py`). **Real run (qwen3.5): 2 of 71 wrong** (baseline 27), both between the
+  disagreeing anchors around ¶2–5, with 30 review questions. Most questions were lines where the model disagreed with
+  an alternation that turned out right, so a line between two agreeing anchors is now settled without review. **Real
+  run since: 2 of 71 wrong, 7 review questions.**
+- [ ] **Inverted tags with a trailing phrase.** "said Holmes, shutting his eyes once more" and "murmured Holmes without
+  opening his eyes" aren't read as tags, which leaves Holmes's two lines before ¶6 in review.
 - [ ] **Context builder v1.** One function gives "what's useful at paragraph N within this budget": the chapter blurb,
   the lines before and after, and the exchange when there is one. Attribute uses it.
 
