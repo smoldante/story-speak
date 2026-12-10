@@ -19,10 +19,13 @@ from story_speak.core.schema import (
 from story_speak.text.script_lines import label_of
 
 CONTEXT_PARAGRAPHS = 3
+_NOT_A_NAME_RE = re.compile(r"(?:the|a|an|my|his|her|its|our|your|their|some|that|this|one|another)\b", re.IGNORECASE)
 
-CAST_SYSTEM = """You read fiction and list the characters who speak aloud.
-List only people who say something inside quotation marks in the excerpt. Skip anyone only talked about or remembered,
-places, objects, animals that don't talk, groups, unnamed people ("a guy"), and the first-person narrator ("I").
+CAST_SYSTEM = """You read fiction and list the named characters who speak aloud.
+List only people the excerpt calls by a proper name (Holmes, Mrs. Hudson, Captain Ahab, Mom) who say something inside
+quotation marks in the excerpt. Skip anyone known only by a role or description ("the guard", "a guy", "the old
+man"), even when they speak. Skip anyone only talked about or remembered, places, objects, animals that don't talk,
+groups, and the first-person narrator ("I"). Most excerpts have only a few; an empty list is fine.
 One person per entry: never join names or things with "and". List each person once, however many lines they have.
 - name: the fullest name the excerpt gives.
 - aliases: {aliases}
@@ -52,22 +55,22 @@ def strict_object(properties: dict) -> dict:
 # so a model caught repeating itself (an alias list of "a letter writer", "a letter reader", ..., or one person listed
 # again for each of their lines) stops instead of running out of tokens mid-string.
 def cast_schema(list_limits: dict | None = None, name_limits: dict | None = None) -> dict:
-    alias = {"type": "string", **(name_limits or {"maxLength": 80})}
+    alias = {"type": "string", **(name_limits or {"maxLength": 60})}
     return strict_object(
         {
             "characters": {
                 "type": "array",
-                "maxItems": 20,
+                "maxItems": 12,
                 "items": strict_object(
                     {
-                        "name": {"type": "string", "maxLength": 80},
-                        "aliases": {"type": "array", "items": alias, **(list_limits or {"maxItems": 10})},
-                        "description": {"type": "string", "maxLength": 500},
-                        "line": {"type": "string", "maxLength": 500},
+                        "name": {"type": "string", "maxLength": 60},
+                        "aliases": {"type": "array", "items": alias, **(list_limits or {"maxItems": 6})},
+                        "description": {"type": "string", "maxLength": 200},
+                        "line": {"type": "string", "maxLength": 200},
                     }
                 ),
             },
-            "narrator_name": {"type": "string", "maxLength": 80},
+            "narrator_name": {"type": "string", "maxLength": 60},
         }
     )
 
@@ -90,12 +93,22 @@ def _plain_words(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", "", text.lower()).split())
 
 
-# Keeps the characters whose quoted line is in the excerpt's dialogue, so people only talked about never join the cast,
-# each with the paragraph that line is in.
+# Whether a name is a proper name the excerpt uses: capitalized, not a role or description ("the guard", "a guy"), and
+# one of its capitalized words appears in the excerpt.
+def is_named(name: str, excerpt: str) -> bool:
+    name = name.strip()
+    if not name[:1].isupper() or _NOT_A_NAME_RE.match(name):
+        return False
+    return any(re.search(rf"\b{re.escape(word)}\b", excerpt) for word in name.split() if word[:1].isupper())
+
+
+# Keeps the named characters whose quoted line is in the excerpt's dialogue, so people only talked about or known by a
+# role never join the cast, each with the paragraph that line is in.
 def speaking_characters(found: list[dict], window: list[SegmentedParagraph]) -> list[dict]:
     spoken = [(row.paragraph, _plain_words(s.text)) for row in window for s in row.spans if s.kind == "dialogue"]
+    excerpt = "\n".join(s.text for row in window for s in row.spans)
     kept = []
-    for character in found:
+    for character in (c for c in found if is_named(c["name"], excerpt)):
         line = _plain_words(character["line"])
         paragraph = next((p for p, text in spoken if line and line in text), None)
         if paragraph is not None:

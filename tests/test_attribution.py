@@ -1,5 +1,6 @@
 from story_speak.cast.attribution import CAST_STYLES, apply_labels, cast_prompt, build_cast, merge_cast, narrator_candidates, speaker_lookup, speaking_characters
 from story_speak.cast.reviews import NarratorReview
+from story_speak.pipeline import cast_reply
 from story_speak.core.schema import Answer, AttributedParagraph, Cast, Character, Narrator, SegmentedParagraph, TextPlan
 from story_speak.text.segment import split_spans
 from story_speak.text.text_prep import build_chunks
@@ -278,18 +279,21 @@ def test_the_narrator_is_asked_and_naming_it_folds_in_only_that_character():
     assert (speaker_lookup(named)["watson"], speaker_lookup(named)["adler"]) == ("narrator", "Irene")
 
 
-# Catches places and people only talked about joining the cast: a character must quote a line the excerpt has them say.
-# Also catches a character losing the paragraph they were found in or the line the model quoted for them, or a later
-# window's replacing an earlier one.
-def test_cast_keeps_only_characters_whose_quoted_line_is_in_the_excerpt():
+# Catches places, people only talked about, and people known only by a role joining the cast: a character must have a
+# proper name the excerpt uses and quote a line the excerpt has them say. Also catches a character losing the paragraph
+# they were found in or the line the model quoted for them, or a later window's replacing an earlier one.
+def test_cast_keeps_only_named_characters_whose_quoted_line_is_in_the_excerpt():
     window = [SegmentedParagraph(paragraph=4, text="", spans=split_spans("“Like Hercules,” Hugh said, “I’m back at my labours.” A guy waved.", 4)),
-              SegmentedParagraph(paragraph=5, text="", spans=split_spans("“Supper’s ready!” Father called.", 5))]
+              SegmentedParagraph(paragraph=5, text="", spans=split_spans("“Supper’s ready!” Father called. “Halt!” the guard said.", 5))]
     found = [
         {"name": "Hugh", "aliases": [], "description": "", "line": "I'm back at my  labours"},
         {"name": "Father", "aliases": [], "description": "", "line": "supper's ready"},
         {"name": "A study", "aliases": ["A study"], "description": "Hugh's study", "line": ""},
         {"name": "Hercules", "aliases": [], "description": "", "line": "Hugh said"},
         {"name": "A guy", "aliases": [], "description": "", "line": "A guy waved."},
+        {"name": "The Guard", "aliases": [], "description": "", "line": "Halt!"},
+        {"name": "guard", "aliases": [], "description": "", "line": "Halt!"},
+        {"name": "Captain Vance", "aliases": [], "description": "", "line": "Halt!"},
     ]
     speaking = speaking_characters(found, window)
     later = {"name": "Hugh", "aliases": ["Hughie"], "description": "", "line": "", "paragraph": 9, "window": [8, 9]}
@@ -298,6 +302,25 @@ def test_cast_keeps_only_characters_whose_quoted_line_is_in_the_excerpt():
     assert [(c["name"], c["paragraph"]) for c in speaking] == [("Hugh", 4), ("Father", 5)]
     assert [(c.name, c.found_in, c.found_line, c.found_window) for c in merge_cast([*speaking, later])] == [
         ("Hugh", 4, "I'm back at my  labours", [3, 5]), ("Mom", 5, "dinner's ready", [3, 5])]
+
+
+# Catches one cut-off reply (unterminated JSON) ending the whole cast pass: the window is asked again, then skipped.
+def test_a_cut_off_cast_reply_is_asked_again_then_skipped():
+    class Replies:
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        def complete_json(self, system, user, schema):
+            reply = self.replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+    cut_off = ValueError("Unterminated string starting at: line 1 column 80")
+    good = {"characters": [], "narrator_name": ""}
+
+    assert cast_reply(Replies(cut_off, good), CAST_STYLES["loose"], "excerpt") == good
+    assert cast_reply(Replies(cut_off, cut_off), CAST_STYLES["loose"], "excerpt") is None
 
 
 # Catches a later window renaming someone found earlier: it's shown who's known and reusing the name merges the aliases.

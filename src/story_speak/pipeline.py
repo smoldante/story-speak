@@ -10,6 +10,7 @@ from story_speak.cast.attribution import (
     ATTRIBUTE_SYSTEM,
     CAST_STYLES,
     CONTEXT_PARAGRAPHS,
+    CastStyle,
     DEFAULT_CAST_STYLE,
     PRONOUN,
     apply_labels,
@@ -255,6 +256,16 @@ def cast_windows(segments: list[SegmentedParagraph]) -> list[list[SegmentedParag
     return windows
 
 
+# One cast window's reply, asked up to LLM_ATTEMPTS times; None when every reply was cut off or malformed.
+def cast_reply(client, style: CastStyle, prompt: str) -> dict | None:
+    for attempt in range(1, LLM_ATTEMPTS + 1):
+        try:
+            return client.complete_json(style.system, prompt, style.schema)
+        except ValueError as e:
+            print(f"  Unusable reply ({e}); {'asking again' if attempt < LLM_ATTEMPTS else 'skipping this window'}")
+    return None
+
+
 def run_cast(args):
     story = story_at(args.work)
     if isinstance(story, Branch):
@@ -271,15 +282,18 @@ def run_cast(args):
     story.discard_questions("narrator")
 
     style = CAST_STYLES[args.cast_style]
-    found, narrator_names = [], []
+    found, narrator_names, skipped = [], [], []
     windows = cast_windows(segments)
     texts = ["\n\n".join(row.text for row in window) for window in windows]
     clean_of = story.paragraph_map()["clean_of"]
     for i, (window, text) in enumerate(zip(windows, texts)):
         progress("Cast window", i + 1, len(windows))
-        with timer(f"Cast window {i + 1}/{len(windows)}"):
-            result = client.complete_json(style.system, cast_prompt(text, merge_cast(found)), style.schema)
         read = [clean_of[window[0].paragraph], clean_of[window[-1].paragraph]]
+        with timer(f"Cast window {i + 1}/{len(windows)}"):
+            result = cast_reply(client, style, cast_prompt(text, merge_cast(found)))
+        if result is None:
+            skipped.append(f"{read[0]}–{read[1]}")
+            continue
         found += [c | {"paragraph": clean_of[c["paragraph"]], "window": read} for c in speaking_characters(result["characters"], window)]
         narrator_names.append(result["narrator_name"])
     library = os.path.relpath(args.voices.resolve(), story.work.resolve())
@@ -300,6 +314,9 @@ def run_cast(args):
 
     narrator = f", narrator is {', '.join(cast.narrator.names)}" if cast.narrator.names else ""
     print(f"{len(cast.characters)} characters{narrator} in {story.name}'s cast")
+    if skipped:
+        print(f"Warning: no usable reply for paragraphs {', '.join(skipped)}; anyone who only speaks there is missing. "
+              "Add them on the Cast tab.")
     report_open_questions(story)
 
 
