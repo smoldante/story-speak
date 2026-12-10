@@ -376,9 +376,11 @@ class Story(RecordFolder):
     def original(self) -> str:
         return self._text(ORIGINAL)
 
-    # The original's paragraphs as clean numbers them, reading script lines when the story's clean options say to.
+    # The original's paragraphs as clean numbers them, reading script lines or ignoring line breaks as the story's clean
+    # options say.
     def original_paragraphs(self) -> list[Paragraph]:
-        return read_paragraphs(self.original(), self.clean_options().script_lines)
+        options = self.clean_options()
+        return read_paragraphs(self.original(), options.script_lines, options.ignore_line_breaks)
 
     def write_original(self, text: str):
         self._put_text(ORIGINAL, text)

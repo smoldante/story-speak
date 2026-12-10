@@ -18,6 +18,7 @@
     <textarea name="original" rows="6" class="code" placeholder="Paste one or more paragraphs as the story has them">{{ boxes.original }}</textarea>
     <div class="row">
       <label class="inline"><input type="checkbox" name="script_lines" value="true" {{ 'checked' if options.script_lines }}> Read script lines</label>
+      <label class="inline"><input type="checkbox" name="ignore_line_breaks" value="true" {{ 'checked' if options.ignore_line_breaks }}> Ignore line breaks</label>
       <label class="inline"><input type="checkbox" name="copy_edit" value="true" {{ 'checked' if options.copy_edit }}> Copy-edit with the model</label>
       <label class="inline"><input type="checkbox" name="tone_exclamations" value="true" {{ 'checked' if options.tone_exclamations }}> Tone down exclamations</label>
       <button class="primary" name="step" value="clean" title="Ingests each paragraph; llama only copy-edits the ones the clean options send to it">{{ needs("llama") }}Clean ↓</button>

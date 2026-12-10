@@ -101,7 +101,7 @@ def clean(original: str, options: CleanOptions, models: Models) -> StepResult:
     from story_speak.pipeline import clean_paragraph, copy_edits
 
     cleaned, notes = [], []
-    for i, paragraph in enumerate(read_paragraphs(original, options.script_lines)):
+    for i, paragraph in enumerate(read_paragraphs(original, options.script_lines, options.ignore_line_breaks)):
         if not copy_edits(paragraph, options):
             cleaned.append(ingest(paragraph))
             notes += [f"¶{i}: script line, {paragraph.line.label}"] if paragraph.line else []

@@ -11,6 +11,10 @@
   <label class="inline"><input type="checkbox" name="script_lines" value="1" {{ 'checked' if options.script_lines }}> Read
     script lines: stretches written as a script ("Beth: Hello", or a name over its speech) become one quoted line per
     paragraph, with the name as its speaker. Changing this can renumber paragraphs after the first script line</label>
+  <label class="inline"><input type="checkbox" name="ignore_line_breaks" value="1" {{ 'checked' if options.ignore_line_breaks }}> Ignore
+    line breaks: for a badly broken text, read it as one stream of sentences and start a paragraph where one quote ends
+    and the next begins, or after about six sentences, never inside a quote. Turns off reading script lines, and
+    renumbers the paragraphs</label>
 </form>
 <div id="clean-note" class="toast" aria-live="polite"></div>
 <div class="head chips-inline" id="page-chips">

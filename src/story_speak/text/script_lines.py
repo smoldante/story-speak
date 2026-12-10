@@ -1,7 +1,7 @@
 import re
 from dataclasses import dataclass
 
-from story_speak.text.segment import split_paragraphs
+from story_speak.text.segment import reflow_paragraphs, split_paragraphs
 
 _TITLE_NAME = r"[A-Z][a-z’'-]*\.?(?: (?:[A-Z][a-z’'-]*\.?|of|the|de|von|van)){0,3}"
 _CAPS_NAME = r"(?:(?:MRS?|DR|ST)\. |(?:A|AN) )?[A-Z][A-Z’'-]+(?: [A-Z][A-Z’'-]*){0,3}"
@@ -138,8 +138,11 @@ def _runs(read: list[tuple[str, ScriptLine | None, int]]) -> list[tuple[int, int
 
 
 # The original's paragraphs. With script_lines, a stretch written as a script (labels before each speech) becomes one
-# paragraph per line, carrying its ScriptLine, and the rest splits as prose; without, everything splits as prose.
-def read_paragraphs(raw: str, script_lines: bool) -> list[Paragraph]:
+# paragraph per line, carrying its ScriptLine, and the rest splits as prose; without, everything splits as prose. With
+# ignore_line_breaks, the line breaks are ignored and paragraphs come from the quotes (see reflow_paragraphs).
+def read_paragraphs(raw: str, script_lines: bool, ignore_line_breaks: bool = False) -> list[Paragraph]:
+    if ignore_line_breaks:
+        return [Paragraph(text) for text in reflow_paragraphs(raw)]
     if not script_lines:
         return [Paragraph(text) for text in split_paragraphs(raw)]
     blocks = _blocks(raw)

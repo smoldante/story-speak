@@ -83,12 +83,14 @@ class CleanedParagraph(Record):
 # How clean rewrites this story, set on the Clean tab: tone_exclamations keeps "!" only where a line is really shouted,
 # for authors who end most sentences with one.
 # How clean reads a story: copy_edit has the model rewrite each prose paragraph, script_lines reads stretches written as
-# a script one line per paragraph. The defaults are how stories from before these options were cleaned, so they keep
-# their paragraphs; a story taken in now starts from NEW_STORY_CLEAN_OPTIONS.
+# a script one line per paragraph, and ignore_line_breaks reads a badly broken text as one stream, finding paragraphs
+# from its quotes (script lines need line breaks, so it turns them off). The defaults are how stories from before these
+# options were cleaned, so they keep their paragraphs; a story taken in now starts from NEW_STORY_CLEAN_OPTIONS.
 class CleanOptions(Record):
     tone_exclamations: bool = False
     copy_edit: bool = True
     script_lines: bool = False
+    ignore_line_breaks: bool = Field(default=False, exclude_if=lambda on: not on)
 
 
 NEW_STORY_CLEAN_OPTIONS = CleanOptions(copy_edit=False, script_lines=True)

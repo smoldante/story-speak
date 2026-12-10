@@ -1108,16 +1108,20 @@ def save_render_options(name: str, retry: str | None = Form(None)):
                         'number, or trim its pauses if that was the problem.</span>')
 
 
-# Sets this story's clean options: copy-editing prose with the model, toning down exclamation marks, and reading script
-# lines.
+# Sets this story's clean options: copy-editing prose with the model, toning down exclamation marks, reading script
+# lines, and ignoring line breaks.
 @app.post("/story/{name}/clean-options", response_class=HTMLResponse)
 def save_clean_options(name: str, tone_exclamations: str | None = Form(None), copy_edit: str | None = Form(None),
-                       script_lines: str | None = Form(None)):
+                       script_lines: str | None = Form(None), ignore_line_breaks: str | None = Form(None)):
     story = open_story(name)
     before = story.clean_options()
-    story.write_clean_options(CleanOptions(tone_exclamations=tone_exclamations is not None, copy_edit=copy_edit is not None,
-                                           script_lines=script_lines is not None))
-    if before.script_lines != (script_lines is not None):
+    after = CleanOptions(tone_exclamations=tone_exclamations is not None, copy_edit=copy_edit is not None,
+                         script_lines=script_lines is not None, ignore_line_breaks=ignore_line_breaks is not None)
+    story.write_clean_options(after)
+    if before.ignore_line_breaks != after.ignore_line_breaks:
+        return HTMLResponse('<span class="note ok">Saved. The original splits into paragraphs differently now, so most '
+                            'paragraph numbers change; run clean to clean the paragraphs that moved.</span>')
+    if before.script_lines != after.script_lines:
         return HTMLResponse('<span class="note ok">Saved. The original splits into paragraphs differently now, so numbers '
                             'after the first script line can shift; run clean to clean the paragraphs that moved.</span>')
     redo = len(story.recleanable())
@@ -1642,10 +1646,12 @@ def playground(request: Request, story: str = "", paragraphs: str = "", original
 def playground_step(
     request: Request, step: str = Form(...), original: str = Form(""), cleaned: str = Form(""), segments: str = Form(""),
     script: str = Form(""), cast: str = Form(""), copy_edit: bool = Form(False), script_lines: bool = Form(False),
-    tone_exclamations: bool = Form(False), engine: str = Form(""), story: str = Form(""), paragraphs: str = Form(""),
+    tone_exclamations: bool = Form(False), ignore_line_breaks: bool = Form(False), engine: str = Form(""),
+    story: str = Form(""), paragraphs: str = Form(""),
 ):
     boxes = {"original": original, "cleaned": cleaned, "segments": segments, "script": script, "cast": cast}
-    options = CleanOptions(copy_edit=copy_edit, script_lines=script_lines, tone_exclamations=tone_exclamations)
+    options = CleanOptions(copy_edit=copy_edit, script_lines=script_lines, tone_exclamations=tone_exclamations,
+                           ignore_line_breaks=ignore_line_breaks)
     models = playground_steps.Models(settings().llm_url, settings().llm_model)
     chunks, notes = None, []
     try:
