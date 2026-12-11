@@ -3,6 +3,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from story_speak.cast.attribution import PRONOUN, attribution_rules
+from story_speak.cast.speakers import SPEAKER_CONFIDENCE
 from story_speak.core.schema import NARRATOR, UNKNOWN, AttributedParagraph, SegmentedParagraph
 from story_speak.text.script_lines import label_of
 
@@ -146,8 +147,7 @@ def _runs(items: list[Turn | _Beat | None]) -> list[list[Turn]]:
 # The run's two parties: the speakers its text names, then those its lines address, then the speakers attribute gave
 # its lines most often, then the speakers just before it.
 def _parties(run: list[Turn], rows: dict[int, AttributedParagraph], before: list[int]) -> tuple[str, str] | None:
-    spans = {s.id: s for row in rows.values() for s in row.spans}
-    labelled = Counter(spans[line].speaker for t in run for line in t.lines if line in spans)
+    labelled = Counter(s.speaker for t in run for p in t.paragraphs if p in rows for s in rows[p].spans if s.id in t.lines)
     earlier = [s.speaker for p in reversed(before) if p in rows for s in rows[p].spans if s.kind == "dialogue"]
     ranked = [*(t.known for t in run), *(n for t in run for n in sorted(t.addressed)),
               *(name for name, _ in labelled.most_common()), *earlier]
@@ -182,9 +182,10 @@ def _alternation(run: list[Turn], parties: tuple[str, str]) -> tuple[list[str | 
 def find_exchanges(segments: list[SegmentedParagraph], rows: dict[int, AttributedParagraph], lookup: dict[str, str]) -> list[Exchange]:
     edited = {s.id: s.speaker for row in rows.values() for s in row.spans if s.edited and s.kind == "dialogue"}
     order = [row.paragraph for row in segments]
+    position = {paragraph: i for i, paragraph in enumerate(order)}
     exchanges = []
     for run in _runs(_joined(_items(segments, lookup, edited))):
-        start = order.index(run[0].paragraphs[0])
+        start = position[run[0].paragraphs[0]]
         parties = _parties(run, rows, order[max(0, start - LEAD_IN_PARAGRAPHS):start])
         alternation = _alternation(run, parties) if parties else None
         if parties and alternation:
@@ -201,7 +202,7 @@ def resolve_exchanges(segments: list[SegmentedParagraph], rows: dict[int, Attrib
     for exchange in find_exchanges(segments, rows, lookup):
         for turn, speaker, bracketed in zip(exchange.turns, exchange.speakers, exchange.bracketed):
             for line in set(turn.lines) - turn.settled:
-                updates[line] = (speaker, bracketed)
+                updates[line] = (speaker, bracketed, exchange.parties)
     changed = []
     for row in rows.values():
         spans = [_resolved(s, *updates[s.id]) if s.id in updates and not s.edited else s for s in row.spans]
@@ -210,9 +211,12 @@ def resolve_exchanges(segments: list[SegmentedParagraph], rows: dict[int, Attrib
     return changed
 
 
-def _resolved(span, speaker: str | None, bracketed: bool):
+# A model confident that a third person speaks keeps its pick for review: the scene may have more than two people.
+def _resolved(span, speaker: str | None, bracketed: bool, parties: tuple[str, str]):
     if speaker is None:
         return span.model_copy(update={"needs_review": True})
     if span.speaker == speaker or span.speaker == UNKNOWN:
         return span.model_copy(update={"speaker": speaker, "needs_review": False})
+    if span.speaker not in parties and (span.speaker_confidence or 0) >= SPEAKER_CONFIDENCE:
+        return span.model_copy(update={"needs_review": True})
     return span.model_copy(update={"speaker": speaker, "needs_review": not bracketed, "speaker_confidence": None})

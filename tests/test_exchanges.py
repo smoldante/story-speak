@@ -2,6 +2,7 @@ import csv
 from pathlib import Path
 
 from story_speak.cast.attribution import apply_labels, speaker_lookup
+
 from story_speak.cast.exchanges import find_exchanges, resolve_exchanges
 from story_speak.core.schema import UNKNOWN, Cast, Character, Narrator, SegmentedParagraph
 from story_speak.text.cleanup import quote_dialogue
@@ -73,9 +74,20 @@ def test_lines_between_disagreeing_anchors_go_to_review_as_they_are():
     assert [line[0] for line in edited[2:5]] == [("Holmes", False), ("the King", False), ("the King", True)]
 
 
+# Catches a bracketed exchange silently giving a third person's line to one of its two parties when the model was sure
+# of the third person, while still overriding an unsure pick.
+def test_a_confident_third_speaker_inside_an_exchange_keeps_the_line_for_review():
+    texts = ['"Hi, Alice," said Bob.', '"Hello."', '"Busy?"', '"Very."', '"Same here," said Bob.']
+    segments, rows, lookup = attributed(texts, model={2: "the King", 3: "the King"})
+    for p, confidence in ((2, 0.9), (3, 0.4)):
+        rows[p] = rows[p].model_copy(update={"spans": [s.model_copy(update={"speaker_confidence": confidence}) for s in rows[p].spans]})
+
+    assert resolved(segments, rows, lookup)[1:4] == [[("Alice", False)], [("the King", True)], [("Alice", False)]]
+
+
 # Catches the Holmes sample's failure coming back: the model gives every untagged line to one speaker (the King in the
 # first exchange, Miss Sutherland in the second), and exchanges must put Holmes back from the tags and from lines that
-# address him. The lines still wrong after it are the ones between anchors that disagree, which wait in review.
+# address him. Only the second exchange's first turn, before any anchor, waits in review.
 def test_the_holmes_exchanges_recover_from_a_model_that_collapses_onto_one_speaker():
     raw = (SAMPLES / "holmes-untagged-exchanges.txt").read_text(encoding="utf-8")
     cast = Cast.model_validate_json((SAMPLES / "labels" / "holmes-untagged-exchanges.cast.json").read_text(encoding="utf-8"))
@@ -93,6 +105,5 @@ def test_the_holmes_exchanges_recover_from_a_model_that_collapses_onto_one_speak
     after = wrong(lines)
 
     assert [e.parties for e in find_exchanges(segments, rows, lookup)] == [("Holmes", "the King"), ("Holmes", "Miss Sutherland")]
-    assert len(before) == 31 and len(after) == 2
-    assert all(needs_review for _, (_, needs_review) in after)
-    assert [p for p, line in enumerate(lines) if any(needs_review for _, needs_review in line)] == [2, 3, 4, 5, 37]
+    assert len(before) == 29 and after == []
+    assert [p for p, line in enumerate(lines) if any(needs_review for _, needs_review in line)] == [37]

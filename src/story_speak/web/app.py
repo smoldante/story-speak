@@ -461,7 +461,7 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
             page=paged([r for r in rows if r.paragraph in to_review] if show else rows), show=show, to_review=len(to_review),
             first_review=flagged[0] if flagged else None, next_review=dict(zip(flagged, flagged[1:])),
             speakers=views.speakers_of(views.cast_of(story)), chapter_at=views.chapter_segment_starts(story),
-            unattributed=format_numbers(set(story.unattributed())),
+            unattributed=format_numbers(set(story.unattributed())), exchange_at=views.script_exchanges(story),
             **views.script_line_marks(story),
         )
     elif tab == "chunks":

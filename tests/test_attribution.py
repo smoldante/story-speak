@@ -107,6 +107,22 @@ def test_a_lead_in_tag_before_a_quote_is_dropped_and_names_its_speaker_across_pa
     assert row(no_quote, following=after) == [("narrator", "keep", "Holmes said:")]
 
 
+# Catches a tag that goes on after its name ("said Holmes, shutting his eyes", "murmured Holmes without opening his
+# eyes. For years…") leaving its quote to the model, the rest of that narration being dropped with the tag, and
+# "Holmes said nothing" being read as a tag.
+def test_a_tag_that_goes_on_after_the_name_names_the_quote_before_it_and_keeps_its_narration():
+    lookup = speaker_lookup(HOLMES_CAST)
+
+    def row(text):
+        p = SegmentedParagraph(paragraph=0, text=text, spans=split_spans(text, 0))
+        return [(s.speaker, s.action) for s in apply_labels(p, [label(s.id) for s in p.spans], lookup).spans]
+
+    assert row("“Then, pray consult,” said Holmes, shutting his eyes once more.") == [("Holmes", "keep"), ("narrator", "keep")]
+    assert row("“Look her up,” murmured Holmes without opening his eyes. For years he kept an index.")[0] == ("Holmes", "keep")
+    assert row("“Look her up,” Holmes said quietly, as I reached for it.")[0] == ("Holmes", "keep")
+    assert row("“Hm.” Holmes said nothing for a while.")[0] == ("narrator", "keep")
+
+
 # Catches a script line's label being read aloud or sent to review, its speaker left to the model's guess, or its stage
 # direction not setting the delivery; a name the cast lacks drops but sends its line to review, and "Note:" isn't a label.
 def test_a_script_label_names_its_speaker_sets_its_delivery_and_is_dropped():

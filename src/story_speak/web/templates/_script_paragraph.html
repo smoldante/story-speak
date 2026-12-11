@@ -1,7 +1,9 @@
-{% from "_macros.html" import line, jump_links, result_link, raw_view, playground_link %}
-<section class="card{{ ' target' if at == row.paragraph }}" id="script-{{ row.paragraph }}">
+{% from "_macros.html" import line, jump_links, result_link, raw_view, playground_link, speaker_label %}
+{% set exchange = (exchange_at|default({})).get(row.paragraph) %}
+<section class="card{{ ' target' if at == row.paragraph }}{{ ' in-exchange' if exchange }}" id="script-{{ row.paragraph }}">
   <div class="row">
     <div class="head">{{ result_link(name, "script", row.paragraph, "Paragraph " ~ row.paragraph) }} {{ jump_links(name, "script", row.paragraph, clean_of.get(row.paragraph)) }}
+      {% if exchange and exchange.opens %}<span class="badge exchange" title="A back-and-forth of untagged lines: its speakers alternate from the lines a tag, a beat, a name they address or your edit settles">exchange · {{ speaker_label(exchange.parties[0], narrator_name|default(none)) }} ⇄ {{ speaker_label(exchange.parties[1], narrator_name|default(none)) }} · {{ exchange.turns }} turns</span>{% endif %}
       {% if row.reattribute %}<span class="badge warn" title="a speaker it named was deleted; the next attribute run redoes it">to attribute again</span>{% endif %}
       {% if row.paragraph in next_review|default({}) %}<a href="?{{ {'at': next_review[row.paragraph], 'chapter': chapter, 'show': show}|qs }}" title="The next paragraph with something to review">next to review ▶</a>{% endif %}
     </div>

@@ -97,8 +97,10 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
   disagreeing anchors around ¶2–5, with 30 review questions. Most questions were lines where the model disagreed with
   an alternation that turned out right, so a line between two agreeing anchors is now settled without review. **Real
   run since: 2 of 71 wrong, 7 review questions.**
-- [ ] **Inverted tags with a trailing phrase.** "said Holmes, shutting his eyes once more" and "murmured Holmes without
-  opening his eyes" aren't read as tags, which leaves Holmes's two lines before ¶6 in review.
+- [x] **Tags with a trailing phrase.** Narration after a quote that opens with a tag and goes on ("said Holmes,
+  shutting his eyes once more", "murmured Holmes without opening his eyes. For many years…") names the quote's
+  speaker and is kept as written. The name must be followed by punctuation or a word like "without", "as" or "while",
+  so "Holmes said nothing" isn't a tag. With the model imitated, Holmes goes to 0 of 71 wrong and 1 review question.
 - [ ] **Context builder v1.** One function gives "what's useful at paragraph N within this budget": the chapter blurb,
   the lines before and after, and the exchange when there is one. Attribute uses it.
 
@@ -109,7 +111,10 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
 - [ ] **Apply tool on the Paragraph page,** and over a range or chapter from the Clean and Chapters tabs.
 - [ ] **Copy-edit tool:** the model rewrite on demand.
 - [ ] **Script-lines tool:** treat a stretch as script, or stop treating it as script.
-- [ ] **Exchange tools on the Script tab:** the run bracket, Swap from here, and Not part of this exchange.
+- [x] **Exchange tools on the Script tab.** Paragraphs in an exchange get a bracket edge, and its first one a chip
+  ("exchange · Holmes ⇄ the King · 27 turns"). Swap from here was built and removed: you couldn't see how far it
+  reached, and with the next tag close it was just setting the line's speaker. Giving a line to a third person by hand
+  splits the run there. The exchange view still doesn't show enough to fix a slip from; revisit.
 - [ ] **Stutters tool:** `W W Where`, `Wh... wha... where` and `T Tom` become `w-w-where`, a form chunk already handles.
 - [ ] **Rushed asides tool:** hyphen-chains of 4 or more words become spaced words.
 - [ ] **Cast from labels tool:** add a script run's labels the cast lacks, for plays with many roles. The cast pass

@@ -277,6 +277,9 @@ _TAG_RE = re.compile(rf"^{_LEAD}{_WHO}{_ADVERB}\s+{SPEECH_VERBS}{_OBJECT}{_ADVER
 _INVERTED_TAG_RE = re.compile(rf"^{_LEAD}{SPEECH_VERBS}\s+{_WHO}{_TRAIL}")
 _ACTION_TAG_RE = re.compile(rf"^{_LEAD}{_WHO}\s+(?P<action>[^,]+?),?\s+and\s+{SPEECH_VERBS}{_OBJECT}{_ADVERB}{_TRAIL}")
 _COLON_TAG_RE = re.compile(rf"^{_LEAD}{_WHO}{_ADVERB}\s+{SPEECH_VERBS}\b[^:\"“]*:\s*$")
+_GOES_ON = r"(?=\s*(?:[,;—–.!?]|$)|\s+(?:without|with|as|while|before|after|in|from|then)\b)"
+_OPENING_TAGS = (re.compile(rf"^{SPEECH_VERBS}\s+{_WHO}{_ADVERB}{_GOES_ON}"),
+                 re.compile(rf"^{_WHO}{_ADVERB}\s+{SPEECH_VERBS}{_ADVERB}{_GOES_ON}"))
 _SENTENCE_GAP_RE =re.compile(r"(?:(?<=[.!?…])|(?<=[.!?…][\"”’']))\s+")
 _LEADS_IN = (":", ",", "—", "–", "--")
 
@@ -361,7 +364,8 @@ def _label_rule(spans: list[Span], lookup: dict[str, str]) -> tuple[str | None, 
 
 
 # Reads "I said," / "Holmes replied." / "He smiled and said," next to a quote, and a script label ("BETH:"): who spoke,
-# and what to do with the tag.
+# and what to do with the tag. Narration after a quote that opens with a tag and goes on ("said Holmes, shutting his
+# eyes", "murmured Holmes without looking up. For years…") names the quote's speaker but is kept as written.
 # Narration ending in "said:" or "said," reaches across into the paragraph before or after when the quote is there, as
 # in a story that sets "Then Holmes said:" on its own line. A sound in the tag ("Mary giggled.") becomes an event tag
 # on the line, leading it when the tag comes first and trailing it otherwise, keyed by dialogue span id as the fields it sets.
@@ -387,6 +391,11 @@ def attribution_rules(
         quote_after = index + 1 < len(spans) and spans[index + 1].kind == "dialogue"
         read = _read_tag(span.text, quote_after and _leads_in(span))
         if not read:
+            after_quote = index and spans[index - 1].kind == "dialogue"
+            opening = next((m for m in (r.match(span.text.strip()) for r in _OPENING_TAGS) if m), None) if after_quote else None
+            speaker = _speaker_of(opening.group("who"), lookup) if opening else None
+            if speaker and spans[index - 1].id not in labelled_ids:
+                speakers[spans[index - 1].id] = speaker
             continue
         match, tag, head = read
         targets = _attributed_dialogue(spans, index)

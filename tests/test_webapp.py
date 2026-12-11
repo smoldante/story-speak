@@ -2142,6 +2142,24 @@ def test_found_in_opens_the_stretch_the_cast_pass_read_in_a_modal(client):
     assert shown(older) == ["2", "3", "4", "5"] and nowhere.status_code == 404
 
 
+# Catches the Script tab not showing where an exchange runs and who's in it.
+def test_the_script_tab_brackets_an_exchange(client):
+    http, work = client
+    story = Story(work / "gamma")
+    cast = Cast(voice_library="", narrator=Narrator(), characters=[Character(name="Alice"), Character(name="Bob")])
+    texts = ['"Hi, Alice," said Bob.', '"Hello."', '"Busy?"', '"Very."', '"Same here," said Bob.']
+    segments = [SegmentedParagraph(paragraph=i, text=t, spans=split_spans(t, i)) for i, t in enumerate(texts)]
+    story.write_cast(cast)
+    story.write_segments(segments)
+    for row, speaker in zip(segments, ["Bob", "Alice", "Bob", "Alice", "Bob"]):
+        story.save_attributed(attributed(row.paragraph, *(line(s.id, s.kind, s.text, speaker) for s in row.spans
+                                                          if s.kind == "dialogue")))
+
+    page = http.get("/story/gamma/script").text
+
+    assert "exchange · Bob ⇄ Alice · 5 turns" in page and page.count("in-exchange") == 5
+
+
 # Catches the speaker filter matching by text instead of who says a line, the narrator matching on narration (which is
 # in nearly every paragraph) instead of their spoken lines, two picks not adding up, the pick being lost by the review
 # chip or not shown ticked, a picked speaker no longer in the cast having no box to untick, and the Cast tab's lines

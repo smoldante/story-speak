@@ -18,6 +18,8 @@ from story_speak.runtime.jobs import Job, JobRunner, remaining_seconds
 from story_speak.audio.effects import effect_named, heard_effect, load_library, strength_problem
 from story_speak.audio.voice_changes import chunk_effects, chunk_overlays, glide_marks, line_effects, line_overlays
 from story_speak.audio.render import assemble, heard, speak, chunk_states, format_chunk_numbers, parse_parts, part_name, respell
+from story_speak.cast.attribution import speaker_lookup
+from story_speak.cast.exchanges import find_exchanges
 from story_speak.cast.reviews import REVIEWS, StoryFiles
 from story_speak.core.schema import (
     AUDIO,
@@ -364,6 +366,20 @@ def status_chips(story: Story) -> list[dict]:
         ({"name": "questions", "state": "attention" if open_questions else "", "detail": f"{open_questions} open"}, "questions"),
     ]
     return [{**chip, "href": f"{base}/{target}"} for chip, target in chips]
+
+
+# The script's exchanges by paragraph: their two parties and turn count, and whether the paragraph opens one.
+def script_exchanges(story: Story) -> dict[int, dict]:
+    cast = cast_of(story)
+    if cast is None:
+        return {}
+    rows = {row.paragraph: row for row in story.attributed()}
+    marks = {}
+    for exchange in find_exchanges(story.script_segments(), rows, speaker_lookup(cast)):
+        for t, turn in enumerate(exchange.turns):
+            for paragraph in turn.paragraphs:
+                marks[paragraph] = {"parties": exchange.parties, "turns": len(exchange.turns), "opens": t == 0}
+    return marks
 
 
 # Script paragraphs with something to look at: a line flagged for review or with an open speaker question, or attribute

@@ -1,4 +1,4 @@
-# Exchanges (steps 1 and 2 built, in `cast/exchanges.py`; the Script tab part isn't)
+# Exchanges (built, in `cast/exchanges.py`; the Script tab shows the bracket only)
 
 Writers often leave a back-and-forth untagged once the two speakers are established:
 
@@ -68,9 +68,9 @@ for tags.
 ### 4. Fixing one on the Script tab
 
 - The run shows as a bracket beside its lines: "exchange · Holmes ⇄ the King · 27 lines", with its anchors marked.
-- **Swap from here** on a line swaps the two parties on that line and every line after it in the run, up to the next
-  hand-set anchor. This fixes a whole spread slip with one click, and each swapped line is marked `edited`.
-- **Not part of this exchange** on a line splits the run there. Use it when a third person speaks.
+- Setting a line's speaker by hand makes it an anchor; giving it to a third person splits the run there.
+- A "Swap from here" button was tried and removed: its reach wasn't visible, and near a tag it only repeated setting
+  the line's speaker.
 
 ## Where it plugs in
 
@@ -86,7 +86,7 @@ for tags.
 
 1. Exchange detection, vocatives and open-quote pairs, with tests on the Holmes sample and the five-line example.
 2. Alternation from anchors, the parity check and review at breaks, in `run_attribute`.
-3. The run bracket, Swap from here, and Not part of this exchange on the Script tab.
+3. The run bracket on the Script tab.
 
 ## Open questions
 

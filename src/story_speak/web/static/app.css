@@ -284,6 +284,8 @@ ins { background: rgba(22, 163, 74, 0.2); text-decoration: none; }
 .jumps a { margin-right: 6px; color: var(--muted); }
 .jumps a:hover { color: inherit; }
 .card.target, .chunk.target { outline: 2px solid var(--amber); outline-offset: 2px; }
+.card.in-exchange { border-left: 3px solid var(--accent); }
+.badge.exchange { border-color: var(--accent); }
 button.icon.span-edit { padding: 0 4px; margin-right: 4px; font-size: 12px; opacity: 0.55; }
 button.icon.span-edit:hover { opacity: 1; }
 .muted { color: var(--muted); }
