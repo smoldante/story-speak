@@ -63,6 +63,12 @@ def sound_line(row: AttributedParagraph, span_id: str, speaker: str, tag: str) -
     return row
 
 
+# Marks a line whose speaker question you answered as a hand edit, while it still has the speaker you chose.
+def answers_as_edits(row: AttributedParagraph, chosen: dict[str, str]) -> AttributedParagraph:
+    spans = [s.model_copy(update={"edited": True}) if not s.edited and chosen.get(s.id) == s.speaker else s for s in row.spans]
+    return row.model_copy(update={"spans": spans}) if spans != row.spans else row
+
+
 # Keeps the lines you edited by hand when a paragraph is attributed again, while segment still splits them the same.
 def keep_hand_edits(new: AttributedParagraph, old: AttributedParagraph | None) -> AttributedParagraph:
     if old is None:

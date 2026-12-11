@@ -97,10 +97,34 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
   disagreeing anchors around ¶2–5, with 30 review questions. Most questions were lines where the model disagreed with
   an alternation that turned out right, so a line between two agreeing anchors is now settled without review. **Real
   run since: 2 of 71 wrong, 7 review questions.**
+- [x] **Exchanges cut back to quick back-and-forths.** Only dialogue-only paragraphs (a bare tag allowed) form a run;
+  only tags and hand edits anchor; a tagged line with narration anchors the runs either side. Vocatives, action beats,
+  pronoun anchors and the Script tab view are gone (see [exchanges](exchanges.md)). Holmes: 3 of 71 wrong, 10
+  questions. Jane Eyre: 10 of 107 wrong, 44 questions. Without exchanges at all: 14 and 19 wrong.
 - [x] **Tags with a trailing phrase.** Narration after a quote that opens with a tag and goes on ("said Holmes,
   shutting his eyes once more", "murmured Holmes without opening his eyes. For many years…") names the quote's
   speaker and is kept as written. The name must be followed by punctuation or a word like "without", "as" or "while",
   so "Holmes said nothing" isn't a tag. With the model imitated, Holmes goes to 0 of 71 wrong and 1 review question.
+- [x] **Re-attribute from here.** A Script paragraph's **↻ from here** re-runs attribute from it to the end, in order,
+  so each paragraph reads the fixed script before it. Lines you edited, or whose question you answered (marked
+  `edited` at the start of the run while they keep your pick), stay and anchor exchanges. `score_attribution
+  --known-until N` imitates it: the labels before ¶N as your edits, then a re-run from ¶N.
+- [x] **Speaker roster.** The classifier chooses among the narrator, who spoke in the last 40 paragraphs (your lines
+  and sure picks) and cast names in the text nearby, plus "someone else", which asks again with the whole cast and
+  sends the line to review. Holmes, `--known-until 36`: 1 of 31 wrong → 0, 3 questions either way; full run 1 of 71
+  wrong, 3 questions. Next, if your story's re-runs show it helps: a sample line or two for each roster member.
+- [x] **One-verb tags.** A short sentence of a pronoun or name and one verb beside a quote ("She enthused.", "Holmes
+  grinned.") names its speaker whatever the verb, and stays as narration.
+- [x] **Pronouns.** Characters and the narrator carry `pronouns` (he, she, they or unset), suggested by the cast pass
+  and set on the Cast tab. The narrator is "I" in narration, and their pronouns are how others (and third-person
+  stretches) refer to them. A pronoun tag rules out anyone whose pronouns don't match, the narrator with none set
+  included, which settles the line when one
+  person in the cast is left. A pronoun opening the narration after a line in the same paragraph ("She held out
+  the key…") rules people out the same way. Unset pronouns never rule anyone in or out. Holmes: 1 of 71 wrong, unchanged (its cast sets no pronouns).
+- [x] **Sure picks hold against exchanges.** A line the model is 90% or more sure of keeps its speaker when
+  alternation says otherwise, and goes to review. On the samples the model's wrong picks reach 84% where alternation
+  was right; a 65% bar made both worse. Holmes: 0 of 71 wrong, 2 questions. Jane Eyre (new sample, first-person
+  narrator who speaks): 2 of 107 wrong, 16 questions, both in an unanchored six-line run. (Before the cut-back below.)
 - [ ] **Context builder v1.** One function gives "what's useful at paragraph N within this budget": the chapter blurb,
   the lines before and after, and the exchange when there is one. Attribute uses it.
 
@@ -111,10 +135,6 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
 - [ ] **Apply tool on the Paragraph page,** and over a range or chapter from the Clean and Chapters tabs.
 - [ ] **Copy-edit tool:** the model rewrite on demand.
 - [ ] **Script-lines tool:** treat a stretch as script, or stop treating it as script.
-- [x] **Exchange tools on the Script tab.** Paragraphs in an exchange get a bracket edge, and its first one a chip
-  ("exchange · Holmes ⇄ the King · 27 turns"). Swap from here was built and removed: you couldn't see how far it
-  reached, and with the next tag close it was just setting the line's speaker. Giving a line to a third person by hand
-  splits the run there. The exchange view still doesn't show enough to fix a slip from; revisit.
 - [ ] **Stutters tool:** `W W Where`, `Wh... wha... where` and `T Tom` become `w-w-where`, a form chunk already handles.
 - [ ] **Rushed asides tool:** hyphen-chains of 4 or more words become spaced words.
 - [ ] **Cast from labels tool:** add a script run's labels the cast lacks, for plays with many roles. The cast pass

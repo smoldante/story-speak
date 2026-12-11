@@ -1,4 +1,4 @@
-from story_speak.cast.attribution import CAST_STYLES, apply_labels, cast_prompt, build_cast, merge_cast, narrator_candidates, speaker_lookup, speaking_characters
+from story_speak.cast.attribution import CAST_STYLES, apply_labels, attribution_rules, cast_prompt, build_cast, merge_cast, narrator_candidates, speaker_lookup, speaking_characters
 from story_speak.cast.reviews import NarratorReview
 from story_speak.pipeline import cast_reply
 from story_speak.core.schema import Answer, AttributedParagraph, Cast, Character, Narrator, SegmentedParagraph, TextPlan
@@ -121,6 +121,21 @@ def test_a_tag_that_goes_on_after_the_name_names_the_quote_before_it_and_keeps_i
     assert row("“Look her up,” murmured Holmes without opening his eyes. For years he kept an index.")[0] == ("Holmes", "keep")
     assert row("“Look her up,” Holmes said quietly, as I reached for it.")[0] == ("Holmes", "keep")
     assert row("“Hm.” Holmes said nothing for a while.")[0] == ("narrator", "keep")
+
+
+# Catches a one-verb sentence beside a quote ("She beamed.") being ignored because its verb isn't a known speech verb,
+# its narration being dropped like a tag, and a longer action sentence being read as one.
+def test_a_one_verb_sentence_beside_a_quote_names_its_speaker_and_stays():
+    lookup = speaker_lookup(HOLMES_CAST)
+
+    def rules(text):
+        p = SegmentedParagraph(paragraph=0, text=text, spans=split_spans(text, 0))
+        return attribution_rules(p, lookup)[:2]
+
+    assert rules('"Ready?" Holmes beamed. "Quite."') == ({"p0s0": "Holmes"}, {})
+    assert rules('"Ready?" She beamed.') == ({"p0s0": "<she>"}, {})
+    assert rules('Holmes grinned. "Quite."') == ({"p0s1": "Holmes"}, {})
+    assert rules('"Ready?" She backed up to the wall.') == ({}, {})
 
 
 # Catches a script line's label being read aloud or sent to review, its speaker left to the model's guess, or its stage
@@ -297,7 +312,8 @@ def test_the_narrator_is_asked_and_naming_it_folds_in_only_that_character():
 
 # Catches places, people only talked about, and people known only by a role joining the cast: a character must have a
 # proper name the excerpt uses and quote a line the excerpt has them say. Also catches a character losing the paragraph
-# they were found in or the line the model quoted for them, or a later window's replacing an earlier one.
+# they were found in or the line the model quoted for them, or a later window's replacing an earlier one, and pronouns
+# a later window gives being lost.
 def test_cast_keeps_only_named_characters_whose_quoted_line_is_in_the_excerpt():
     window = [SegmentedParagraph(paragraph=4, text="", spans=split_spans("“Like Hercules,” Hugh said, “I’m back at my labours.” A guy waved.", 4)),
               SegmentedParagraph(paragraph=5, text="", spans=split_spans("“Supper’s ready!” Father called. “Halt!” the guard said.", 5))]
@@ -312,12 +328,13 @@ def test_cast_keeps_only_named_characters_whose_quoted_line_is_in_the_excerpt():
         {"name": "Captain Vance", "aliases": [], "description": "", "line": "Halt!"},
     ]
     speaking = speaking_characters(found, window)
-    later = {"name": "Hugh", "aliases": ["Hughie"], "description": "", "line": "", "paragraph": 9, "window": [8, 9]}
+    later = {"name": "Hugh", "aliases": ["Hughie"], "description": "", "line": "", "paragraph": 9, "window": [8, 9],
+             "pronouns": "he"}
     speaking = [c | {"window": [3, 5]} for c in speaking]
 
     assert [(c["name"], c["paragraph"]) for c in speaking] == [("Hugh", 4), ("Father", 5)]
-    assert [(c.name, c.found_in, c.found_line, c.found_window) for c in merge_cast([*speaking, later])] == [
-        ("Hugh", 4, "I'm back at my  labours", [3, 5]), ("Mom", 5, "dinner's ready", [3, 5])]
+    assert [(c.name, c.found_in, c.found_line, c.found_window, c.pronouns) for c in merge_cast([*speaking, later])] == [
+        ("Hugh", 4, "I'm back at my  labours", [3, 5], "he"), ("Father", 5, "supper's ready", [3, 5], "")]
 
 
 # Catches one cut-off reply (unterminated JSON) ending the whole cast pass: the window is asked again, then skipped.
@@ -397,7 +414,7 @@ def test_strict_cast_style_keeps_short_aliases_the_story_repeats_and_loose_keeps
 # letter reader", ...) runs out of tokens mid-string and the whole cast pass fails on unterminated JSON.
 def test_every_list_and_string_the_cast_pass_asks_for_has_a_ceiling():
     def unbounded(node, path):
-        if node.get("type") == "string" and "maxLength" not in node:
+        if node.get("type") == "string" and "maxLength" not in node and "enum" not in node:
             yield path
         if node.get("type") == "array":
             yield from ([path] if "maxItems" not in node else [])

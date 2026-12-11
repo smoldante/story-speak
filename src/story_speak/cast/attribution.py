@@ -7,6 +7,7 @@ from story_speak.core.schema import (
     DELIVERIES,
     EVENT_TAGS,
     NARRATOR,
+    PRONOUNS,
     UNKNOWN,
     AttributedParagraph,
     AttributedSpan,
@@ -32,8 +33,11 @@ One person per entry: never join names or things with "and". List each person on
 - description: a few plain words on how they look, then a few on how they come across ("Tall, grey beard. Gruff, few
   words."); no story events or relationships.
 - line: one thing they say in the excerpt, copied exactly from inside the quotation marks.
+- pronouns: "he", "she" or "they" when the excerpt refers to them that way, otherwise "".
 When a speaker is someone in "Characters found so far", use that exact name and put any new names for them in aliases.
-narrator_name: the first-person narrator's name if the excerpt gives it, otherwise ""."""
+narrator_name: the first-person narrator's name if the excerpt gives it, otherwise "".
+narrator_pronouns: "he", "she" or "they" when other characters or the narration refer to the first-person narrator that
+way, otherwise ""."""
 
 ATTRIBUTE_SYSTEM = f"""You prepare fiction for a multi-voice audiobook. The current paragraph is split into numbered spans: dialogue spans are the words inside quotation marks, narration spans are everything else.
 
@@ -44,7 +48,7 @@ Return one entry for every span:
 - action: for narration only. "drop" when the span only attributes speech ("she said", "he whispered softly", "asked Tom"); move what it tells you into the dialogue's speaker and delivery. "rewrite" when it mixes attribution with something worth hearing ("she said, slamming the door" -> "She slammed the door."). Otherwise "keep". Dialogue is always "keep".
 - rewrite: the rewritten narration when action is "rewrite", otherwise "".
 
-A name inside the quotes is usually the person being spoken to, not the speaker. Use the previous paragraphs to follow who is talking in back-and-forth dialogue."""
+A name inside the quotes is usually the person being spoken to, not the speaker. Everyone says "I" in their own dialogue, so "I" inside the quotes doesn't mean the narrator; only "I" in the narration ("I said") does. Use the previous paragraphs to follow who is talking in back-and-forth dialogue."""
 
 
 def strict_object(properties: dict) -> dict:
@@ -67,10 +71,12 @@ def cast_schema(list_limits: dict | None = None, name_limits: dict | None = None
                         "aliases": {"type": "array", "items": alias, **(list_limits or {"maxItems": 6})},
                         "description": {"type": "string", "maxLength": 200},
                         "line": {"type": "string", "maxLength": 200},
+                        "pronouns": {"type": "string", "enum": list(PRONOUNS)},
                     }
                 ),
             },
             "narrator_name": {"type": "string", "maxLength": 60},
+            "narrator_pronouns": {"type": "string", "enum": list(PRONOUNS)},
         }
     )
 
@@ -143,6 +149,7 @@ def merge_cast(found: list[dict]) -> list[Character]:
         known = {entry.name.lower(), *(a.lower() for a in entry.aliases)}
         entry.aliases += [n for n in names[1:] if n.lower() not in known]
         entry.description = entry.description or character["description"].strip()
+        entry.pronouns = entry.pronouns or character.get("pronouns", "")
     return list(merged.values())
 
 
@@ -225,7 +232,7 @@ def speaker_lookup(cast: Cast) -> dict[str, str]:
 def describe_cast(cast: Cast) -> str:
     names = f", also called {', '.join(cast.narrator.names)}" if cast.narrator.names else ""
     who = f": {cast.narrator.description}" if cast.narrator.description else ""
-    lines = [f'- {NARRATOR}: the first-person narrator ("I"){names}{who}']
+    lines = [f"- {NARRATOR}: the narrator, who tells the story{names}{who}"]
     for character in cast.characters:
         aliases = f" (also: {', '.join(character.aliases)})" if character.aliases else ""
         lines.append(f"- {character.name}{aliases}: {character.description}")
@@ -254,8 +261,22 @@ def narration_only_labels(paragraph: SegmentedParagraph) -> list[dict]:
     ]
 
 
-PRONOUN = "<pronoun>"
-_PRONOUNS = {"he", "she", "they"}
+_PRONOUNS = ("he", "she", "they")
+_PRONOUN_RULES = {word: f"<{word}>" for word in _PRONOUNS}
+
+
+# Whether a rule's speaker is a pronoun ("she said"), which leaves who it is to the cast's pronouns or the model.
+def is_pronoun(rule: str | None) -> bool:
+    return rule in _PRONOUN_RULES.values()
+
+
+# Whether the pronoun a rule read can mean this speaker: a character whose pronouns match or aren't set, and the
+# narrator only when their pronouns are set and match (a first-person narrator is "I" until the story says otherwise).
+def pronoun_fits(rule: str, speaker: str, cast: Cast) -> bool:
+    if speaker == NARRATOR:
+        return cast.narrator.pronouns == rule.strip("<>")
+    character = next((c for c in cast.characters if c.name == speaker), None)
+    return character is None or character.pronouns in ("", rule.strip("<>"))
 SPEECH_VERBS = (
     r"(?:said|says|asked|asks|replied|answered|whispered|shouted|yelled|screamed|shrieked|cried|exclaimed|muttered|"
     r"murmured|called|added|teased|continued|laughed|sighed|snapped|mentioned|announced|gasped|told|began|insisted|"
@@ -280,6 +301,7 @@ _COLON_TAG_RE = re.compile(rf"^{_LEAD}{_WHO}{_ADVERB}\s+{SPEECH_VERBS}\b[^:\"“
 _GOES_ON = r"(?=\s*(?:[,;—–.!?]|$)|\s+(?:without|with|as|while|before|after|in|from|then)\b)"
 _OPENING_TAGS = (re.compile(rf"^{SPEECH_VERBS}\s+{_WHO}{_ADVERB}{_GOES_ON}"),
                  re.compile(rf"^{_WHO}{_ADVERB}\s+{SPEECH_VERBS}{_ADVERB}{_GOES_ON}"))
+_BEAT_TAG_RE = re.compile(rf"^{_LEAD}{_WHO}{_ADVERB}\s+[a-z]+ed{_OBJECT}{_ADVERB}[.!?]?\s*$")
 _SENTENCE_GAP_RE =re.compile(r"(?:(?<=[.!?…])|(?<=[.!?…][\"”’']))\s+")
 _LEADS_IN = (":", ",", "—", "–", "--")
 
@@ -288,7 +310,7 @@ def _speaker_of(who: str, lookup: dict[str, str]) -> str | None:
     if who.lower() == "i":
         return NARRATOR
     if who.lower() in _PRONOUNS:
-        return PRONOUN
+        return _PRONOUN_RULES[who.lower()]
     return lookup.get(who.lower()) or lookup.get(who.split()[-1].lower())
 
 
@@ -365,7 +387,8 @@ def _label_rule(spans: list[Span], lookup: dict[str, str]) -> tuple[str | None, 
 
 # Reads "I said," / "Holmes replied." / "He smiled and said," next to a quote, and a script label ("BETH:"): who spoke,
 # and what to do with the tag. Narration after a quote that opens with a tag and goes on ("said Holmes, shutting his
-# eyes", "murmured Holmes without looking up. For years…") names the quote's speaker but is kept as written.
+# eyes", "murmured Holmes without looking up. For years…") names the quote's speaker but is kept as written, as does
+# a one-verb sentence beside a quote ("She enthused.", "Holmes grinned."), whatever the verb.
 # Narration ending in "said:" or "said," reaches across into the paragraph before or after when the quote is there, as
 # in a story that sets "Then Holmes said:" on its own line. A sound in the tag ("Mary giggled.") becomes an event tag
 # on the line, leading it when the tag comes first and trailing it otherwise, keyed by dialogue span id as the fields it sets.
@@ -393,9 +416,11 @@ def attribution_rules(
         if not read:
             after_quote = index and spans[index - 1].kind == "dialogue"
             opening = next((m for m in (r.match(span.text.strip()) for r in _OPENING_TAGS) if m), None) if after_quote else None
-            speaker = _speaker_of(opening.group("who"), lookup) if opening else None
-            if speaker and spans[index - 1].id not in labelled_ids:
-                speakers[spans[index - 1].id] = speaker
+            found = opening or _BEAT_TAG_RE.match(span.text.strip())
+            target = spans[index - 1] if after_quote else spans[index + 1] if quote_after else None
+            speaker = _speaker_of(found.group("who"), lookup) if found and target else None
+            if speaker and target and target.id not in labelled_ids and target.id not in speakers:
+                speakers[target.id] = speaker
             continue
         match, tag, head = read
         targets = _attributed_dialogue(spans, index)
@@ -403,7 +428,7 @@ def attribution_rules(
         sound = _SOUND_RE.search(match.string) if tag and not head else None
         taken = bool(targets) and all(speakers.get(t, speaker) != speaker for t in targets)
         if speaker and sound and (not targets or taken):
-            who = _speaker_for_pronoun(NARRATOR, lookup) if speaker == PRONOUN else speaker
+            who = _speaker_for_pronoun(NARRATOR, lookup) if is_pronoun(speaker) else speaker
             actions[span.id] = ("rewrite", "")
             sounds[span.id] = {"speaker": who, "text": "", "tags": [_SOUND_VERBS[sound.group()]], "needs_review": who == UNKNOWN}
             continue
@@ -418,6 +443,17 @@ def attribution_rules(
     ids = {s.id for s in own}
     return ({k: v for k, v in speakers.items() if k in ids}, {k: v for k, v in actions.items() if k in ids},
             {k: v for k, v in sounds.items() if k in ids})
+
+
+# The pronoun opening the narration right after each line ("Here." She held out the key…), by dialogue span id: a hint
+# at who spoke, weaker than a tag.
+def beat_pronouns(paragraph: SegmentedParagraph) -> dict[str, str]:
+    beats = {}
+    for line, after in zip(paragraph.spans, paragraph.spans[1:]):
+        word = after.text.split(maxsplit=1)[0] if after.text.strip() else ""
+        if line.kind == "dialogue" and after.kind == "narration" and word in ("He", "She", "They"):
+            beats[line.id] = _PRONOUN_RULES[word.lower()]
+    return beats
 
 
 def _speaker_for_pronoun(model_speaker: str, lookup: dict[str, str]) -> str:
@@ -458,7 +494,7 @@ def _resolve(span: Span, label: dict | None, lookup: dict[str, str], rule_speake
             needs_review = True
     else:
         speaker = lookup.get(label.get("speaker", "").strip().lower(), UNKNOWN)
-        if rule_speaker == PRONOUN:
+        if is_pronoun(rule_speaker):
             speaker = _speaker_for_pronoun(speaker, lookup)
         elif rule_speaker:
             speaker = rule_speaker

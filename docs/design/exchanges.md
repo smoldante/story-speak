@@ -1,95 +1,46 @@
-# Exchanges (built, in `cast/exchanges.py`; the Script tab shows the bracket only)
+# Exchanges (built, in `cast/exchanges.py`; no Script tab view)
 
-Writers often leave a back-and-forth untagged once the two speakers are established:
+Writers often leave a quick back-and-forth untagged once the two speakers are established:
 
 ```
-"What do you think, Alice?"
-"I don't know."
-"Well, take a guess."
-"What would the point of that be?"
-"It could get you thinking!"
+"Come in," said Holmes.
+"Thank you."
+"Sit."
+"I would rather stand."
+"As you wish."
 ```
 
-The reader tracks it by turn-taking: Bob, Alice, Bob, Alice, Bob. Bob is implied because the first line addresses
-Alice. This spec treats a run like that as one unit, an **exchange**, and attributes it as a whole instead of line by
-line. Samples: `tests/samples/ingestion/holmes-untagged-exchanges.txt` (27 and 17 bare lines).
+The reader tracks it by turn-taking. Exchanges cover exactly that case and nothing wider: consecutive paragraphs of
+dialogue only, alternating between two people. Anything with narration in it is left to the per-line labels. Samples:
+`tests/samples/ingestion/holmes-untagged-exchanges.txt`, `jane-eyre-first-person.txt`.
 
-## What happens today
+## Why
 
-Attribute goes paragraph by paragraph. Each call sees the three previous attributed paragraphs and the next paragraph's
-text. The prompt says "Use the previous paragraphs to follow who is talking in back-and-forth dialogue." A classifier
-then scores each line's speaker on its own. In a long exchange that fails in three ways:
+Attribute labels each line on its own. In a long bare run the model tends to give every line to one speaker, and the
+tag that set the run up has scrolled out of its window. Alternation from the tags fixes that without a model.
 
-- **The anchor scrolls away.** By the fifth bare line, the tagged lead-in is outside the three-paragraph window, so the
-  model is following turns from its own earlier guesses.
-- **One slip spreads.** Each guess becomes context for the next, so an error early in the run flips every line after
-  it. Fixing that means re-picking the speaker on every line below.
-- **Nothing knows about the structure.** Alternation, "a name in the line is the listener", and a third person in the
-  room (Watson, in the Holmes sample) are left to the model's judgement on each line.
+## Rules
 
-## Approach
-
-### 1. Find exchanges, without a model
-
-An **exchange** is a run of at least 3 consecutive paragraphs that are each a single dialogue line with no tag and no
-narration. One short action beat between lines ("He shrugged.") doesn't break a run, and can serve as an anchor (below).
-The run's **lead-in** is the nearest paragraph before it that names a speaker: a tag, an action beat or a script label.
-
-### 2. Anchors
-
-An anchor is a line whose speaker is known, or known not to be someone:
-
-| Anchor | Gives |
-|---|---|
-| Tagged lead-in or tail ("said Holmes" just before or after the run) | the speaker of that line |
-| Action beat naming someone, next to a line ("Bob leaned in.") | that line's speaker |
-| Vocative: a cast name or title addressed in the line ("What do you think, Alice?", "Doctor", "Your Majesty") | the speaker is *not* that person; in a two-party exchange, it's the other one |
-| An open quote: a paragraph whose quote never closes continues in the next paragraph | both paragraphs have one speaker, and that pair counts as one turn |
-| A hand edit (`edited`) | that line's speaker, always |
-
-### 3. Resolve the run as a whole
-
-- **Parties:** the run's two speakers come from the lead-in, the anchors, and the speakers of the paragraphs before it.
-  Ask the model once per run when they don't settle it ("Who are the two people talking here?"), not once per line.
-- **Alternate:** with two parties and at least one anchor, assign A, B, A, B… outward from the anchors, counting an
-  open-quote pair as one turn.
-- **Check:** every anchor must agree with the alternation. Where two anchors disagree on parity, the alternation breaks
-  between them: someone spoke twice, or a third person spoke. The lines between those anchors go to review, with the
-  break marked, and the rest of the run stays settled.
-- **The model as a second opinion:** the per-line labels still run. A line where the model disagrees with an
-  alternation that has anchors takes the alternation's speaker. It goes to review only when it lies past the first or
-  last anchor, where alternation is projecting; between two agreeing anchors, alternation is final. Agreement leaves
-  the line settled. (Built this way rather than flag-only, because the model's usual failure is collapsing a whole run
-  onto one speaker, and flag-only would leave all of it wrong. On the Holmes run, every bracketed override was right.)
-
-Rules first, the model to break ties, and anything doubtful to review. That's the same order attribute already uses
-for tags.
-
-### 4. Fixing one on the Script tab
-
-- The run shows as a bracket beside its lines: "exchange · Holmes ⇄ the King · 27 lines", with its anchors marked.
-- Setting a line's speaker by hand makes it an anchor; giving it to a third person splits the run there.
-- A "Swap from here" button was tried and removed: its reach wasn't visible, and near a tag it only repeated setting
-  the line's speaker.
+- **Turn:** a paragraph that is only dialogue, or dialogue with a bare speech tag ("said Holmes"). A paragraph whose
+  quote is left open joins the next one as a single turn.
+- **Edge:** a tagged line with more narration ("I said, as I rose") anchors the runs either side of it, but no run
+  carries through it.
+- **Anything else ends a run:** narration, an action beat, a script line, a paragraph with two named speakers.
+- **Run:** at least 3 untagged turns; a third named speaker splits it.
+- **Anchors:** speech tags and hand edits only. Pronoun tags, vocatives and action beats don't anchor.
+- **Parties:** the speakers the tags name, then attribute's most common picks in the run.
+- **Alternate** outward from the anchors. Between two anchors that disagree on parity (someone spoke twice, or a third
+  person spoke) lines go to review as they are.
+- **The model as a second opinion:** a line where the model disagrees takes the alternation, and goes to review unless
+  it sits between two agreeing anchors. A pick the model is at least 90% sure of keeps its speaker and goes to review;
+  on the samples its wrong picks reach 84% where alternation was right.
 
 ## Where it plugs in
 
-- Detection and anchors are deterministic, so they live beside `attribution_rules` and are tested on the Holmes
-  sample.
-- `run_attribute` resolves each exchange after its paragraphs have their per-line labels, so the alternation can be
-  checked against them before saving.
-- An exchange is computed from the script each time it's needed, not stored. A hand edit or a re-segment changes it,
-  with no state to keep in sync.
-- Script lines (see [script lines](script-lines.md)) never form exchanges, because every line already carries a label.
+`run_attribute` resolves exchanges after labelling every paragraph and before asking review questions. Exchanges are
+computed from the script each time, never stored, so a hand edit or a re-segment changes them with nothing to sync.
 
-## Steps
+## Tried and removed
 
-1. Exchange detection, vocatives and open-quote pairs, with tests on the Holmes sample and the five-line example.
-2. Alternation from anchors, the parity check and review at breaks, in `run_attribute`.
-3. The run bracket on the Script tab.
-
-## Open questions
-
-- With a third person present but silent (Watson in the Holmes sample), should the run still assume two parties until
-  an anchor says otherwise? The sample suggests yes.
-- Is 3 lines the right minimum for a run? Two bare lines usually follow straight from a tag.
+Vocatives, action beats and pronoun tags as anchors, runs that carried on through narration, a bracket and chip on the
+Script tab, and a "Swap from here" button. They reached into longer mixed scenes where alternation doesn't hold.

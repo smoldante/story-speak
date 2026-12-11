@@ -299,7 +299,7 @@
       {% if span.action == "rewrite" %}<div class="was">was: {{ span.source }}</div>{% endif %}
     {% endif %}
     {% if span.suggested is not none %}{% set suggestion_url = "/story/" ~ name|urlencode ~ "/script/" ~ span.id ~ "/suggestion" %}
-    <div class="suggestion">Suggested: {% if span.suggested %}“{{ span.suggested }}”{% else %}skip this line{% endif %}
+    <div class="suggestion">Suggested: {% if span.suggested %}<span class="diff">{% for kind, text in inline_diff(span.text, span.suggested) %}{% if kind == "removed" %}<del>{{ text }}</del>{% elif kind == "added" %}<ins>{{ text }}</ins>{% else %}{{ text }}{% endif %} {% endfor %}</span>{% else %}skip this line{% endif %}
       <button class="small primary" hx-post="{{ suggestion_url }}" hx-vals='{"take": "1"}' hx-target="#line-{{ span.id }}" hx-swap="outerHTML"
               title="{{ 'Read the suggested text instead' if span.suggested else 'Skip this line' }}">Use it</button>
       <button class="small" hx-post="{{ suggestion_url }}" hx-target="#line-{{ span.id }}" hx-swap="outerHTML"
@@ -419,6 +419,8 @@
     </div>
     <div class="row expanded-only">
       <label>{{ 'Who the narrator is' if card.narrator else 'Also called' }} <input name="names" value="{{ card.names }}"></label>
+      <label title="{{ 'Lets “he said” or “she said” in narration mean the narrator, for a story that sometimes refers to them in the third person. Left unset, a pronoun tag never means the narrator' if card.narrator else 'Lets “she said” and “he said” rule out who they can\'t mean when attributing. Left unset, ' ~ card.name ~ ' is never ruled in or out' }}">Pronouns
+        <select name="pronouns">{% for p in pronoun_choices %}<option value="{{ p }}"{{ ' selected' if p == card.pronouns }}>{{ p or "not set" }}</option>{% endfor %}</select></label>
       <label class="grow">Description <input name="description" value="{{ card.description }}"
         {% if card.narrator %}placeholder="Who the narrator is as a character, for a first-person story"{% endif %}></label>
       {% if card.describing %}<span class="badge rendering">describing…</span>

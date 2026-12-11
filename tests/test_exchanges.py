@@ -33,15 +33,18 @@ def resolved(segments, rows, lookup):
     return [[(s.speaker, s.needs_review) for s in rows[p].spans if s.kind == "dialogue"] for p in sorted(rows)]
 
 
-# Catches the spec's five-line exchange losing its turns: the first line addresses Alice, so Bob says it, and the rest
-# alternate from there. Lines the model got right are settled; ones it got wrong take the alternation and go to review.
-def test_a_bare_exchange_alternates_from_a_line_that_addresses_someone():
-    texts = ['"What do you think, Alice?"', '"I don\'t know."', '"Well, take a guess."', '"What would the point of that be?"',
-             '"It could get you thinking!"']
+# Catches a quick back-and-forth losing its anchor when the only tag carries narration ("I said, as I rose", Jane Eyre
+# ch. XIV), and a beat or a name in a line carrying alternation: an action beat ends the run, so its line is left as
+# the model gave it. Lines the model got wrong take the alternation and go to review.
+def test_a_tagged_line_with_narration_anchors_the_runs_either_side():
+    texts = ['"Sir?"', '"Go on, Alice."', '"Must I?"', '"You must."', '"Very well," I said, as I rose to go.',
+             '"Where to?"', '"Bed."', '"Already?"', 'Bob set his cup down. "So soon?"']
 
-    lines = resolved(*attributed(texts, model={0: "Bob", 1: "Alice", 2: "Alice", 3: "Alice", 4: "Alice"}))
+    lines = resolved(*attributed(texts, model={0: "narrator", 1: "narrator", 2: "narrator", 3: "Bob", 5: "Bob",
+                                               6: "Bob", 7: "Bob", 8: "narrator"}))
 
-    assert lines == [[("Bob", False)], [("Alice", False)], [("Bob", True)], [("Alice", False)], [("Bob", True)]]
+    assert lines == [[("narrator", False)], [("Bob", True)], [("narrator", False)], [("Bob", False)],
+                     [("narrator", False)], [("Bob", False)], [("narrator", True)], [("Bob", False)], [("narrator", False)]]
 
 
 # Catches a speech running over two paragraphs (the first quote left open) counted as two turns, which flips every
@@ -68,26 +71,27 @@ def test_lines_between_disagreeing_anchors_go_to_review_as_they_are():
 
     edited = resolved(segments, rows, lookup)
 
-    assert [line[0] for line in unedited[:2]] == [("Holmes", False), ("the King", False)]
-    assert [line[0] for line in unedited[2:5]] == [("the King", True)] * 3
+    assert unedited[0][0] == ("Holmes", False)
+    assert [line[0] for line in unedited[1:5]] == [(UNKNOWN, True)] + [("the King", True)] * 3
     assert [line[0] for line in unedited[5:]] == [("Holmes", False), ("the King", False), ("Holmes", True)]
     assert [line[0] for line in edited[2:5]] == [("Holmes", False), ("the King", False), ("the King", True)]
 
 
-# Catches a bracketed exchange silently giving a third person's line to one of its two parties when the model was sure
-# of the third person, while still overriding an unsure pick.
-def test_a_confident_third_speaker_inside_an_exchange_keeps_the_line_for_review():
-    texts = ['"Hi, Alice," said Bob.', '"Hello."', '"Busy?"', '"Very."', '"Same here," said Bob.']
-    segments, rows, lookup = attributed(texts, model={2: "the King", 3: "the King"})
-    for p, confidence in ((2, 0.9), (3, 0.4)):
+# Catches an exchange overriding a pick the model was sure of (a third person, or the other party when alternation
+# slipped), which left the right speaker only in the scores; and a merely likely pick (wrong ones reach 84% on the
+# samples) not being overridden.
+def test_a_pick_the_model_is_sure_of_holds_against_alternation_and_goes_to_review():
+    texts = ['"Hi, Alice," said Bob.', '"Hello."', '"Busy?"', '"Very."', '"Same here," said Bob.', '"Bye."', '"Later."']
+    segments, rows, lookup = attributed(texts, model={1: "Bob", 2: "the King", 3: "Bob", 5: "Alice", 6: "Alice"})
+    for p, confidence in ((1, 0.95), (2, 0.9), (3, 0.8)):
         rows[p] = rows[p].model_copy(update={"spans": [s.model_copy(update={"speaker_confidence": confidence}) for s in rows[p].spans]})
 
-    assert resolved(segments, rows, lookup)[1:4] == [[("Alice", False)], [("the King", True)], [("Alice", False)]]
+    assert resolved(segments, rows, lookup)[1:4] == [[("Bob", True)], [("the King", True)], [("Alice", False)]]
 
 
 # Catches the Holmes sample's failure coming back: the model gives every untagged line to one speaker (the King in the
-# first exchange, Miss Sutherland in the second), and exchanges must put Holmes back from the tags and from lines that
-# address him. Only the second exchange's first turn, before any anchor, waits in review.
+# first exchange, Miss Sutherland in the second), and exchanges must put Holmes back from the tags alone. Only ¶1, before
+# any run, stays wrong; Holmes's lines past the first exchange's last tag wait in review with the right speaker.
 def test_the_holmes_exchanges_recover_from_a_model_that_collapses_onto_one_speaker():
     raw = (SAMPLES / "holmes-untagged-exchanges.txt").read_text(encoding="utf-8")
     cast = Cast.model_validate_json((SAMPLES / "labels" / "holmes-untagged-exchanges.cast.json").read_text(encoding="utf-8"))
@@ -104,6 +108,7 @@ def test_the_holmes_exchanges_recover_from_a_model_that_collapses_onto_one_speak
     lines = resolved(segments, rows, lookup)
     after = wrong(lines)
 
-    assert [e.parties for e in find_exchanges(segments, rows, lookup)] == [("Holmes", "the King"), ("Holmes", "Miss Sutherland")]
-    assert len(before) == 29 and after == []
-    assert [p for p, line in enumerate(lines) if any(needs_review for _, needs_review in line)] == [37]
+    assert [e.parties for e in find_exchanges(segments, rows, lookup)] == [
+        ("Holmes", "the King"), ("Holmes", "Miss Sutherland"), ("Holmes", "Miss Sutherland")]
+    assert len(before) == 29 and [label["paragraph"] for label, _ in after] == ["1"]
+    assert [p for p, line in enumerate(lines) if any(needs_review for _, needs_review in line)] == [*range(8, 35, 2), 37]

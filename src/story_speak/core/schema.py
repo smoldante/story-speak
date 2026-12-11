@@ -153,10 +153,15 @@ class SamplingOverride(Record):
         return default.model_copy(update=self.model_dump(exclude_none=True))
 
 
+Pronoun = Literal["", "he", "she", "they"]
+PRONOUNS: tuple[Pronoun, ...] = ("", "he", "she", "they")
+
+
 class Character(Record):
     name: str
     aliases: list[str] = []
     description: str = ""
+    pronouns: Pronoun = Field(default="", exclude_if=lambda pronoun: not pronoun)
     voice: str | None = None
     sampling: SamplingOverride = SamplingOverride()
     base_effect: str = NO_EFFECT
@@ -173,6 +178,7 @@ class Character(Record):
 class Narrator(Record):
     names: list[str] = []
     description: str = ""
+    pronouns: Pronoun = Field(default="", exclude_if=lambda pronoun: not pronoun)
     voice: str | None = None
     dialogue_voice: str | None = None
     sampling: SamplingOverride = SamplingOverride()

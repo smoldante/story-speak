@@ -48,7 +48,7 @@ from story_speak.core.profiler import SLOW_REQUEST_SECONDS, slug as profiler_slu
 from story_speak.cast.reviews import REVIEWS, StoryFiles, answer_question, edit_cleaned, settle_questions
 from story_speak.core.schema import (
     BRANCH_SEP, CAST, CHAPTER_SUGGESTIONS, DELIVERIES, EQ_PRESET_NOTES, EVENT_TAGS, NARRATOR, ORIGINAL, PASSES, STORY_AUDIO, UNKNOWN, Answer, AttributedParagraph, Cast, Chapters, CleanOptions, Eq, Narrator,
-    GLIDES, MAX_STRENGTH, NO_EFFECT, Pronunciations, SegmentEdit, SegmentedParagraph, SpanKind, VoiceEffect,
+    GLIDES, MAX_STRENGTH, NO_EFFECT, PRONOUNS, Pronunciations, SegmentEdit, SegmentedParagraph, SpanKind, VoiceEffect,
     ENGINE_TEXT_PLANS, NEW_STORY_CLEAN_OPTIONS,
 )
 from story_speak.tools import playground as playground_steps
@@ -63,7 +63,7 @@ from story_speak.cast.speakers import SPEAKER_CONFIDENCE
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from story_speak.lab.jobs import in_progress, submit_prepare, submit_speak, submit_transcribe, submit_transcribe_clip
 from story_speak.core.store import Branch, RecordFolder, Story, StoryError, VoiceLab, import_story, slug, story_named
-from story_speak.runtime.story_jobs import cleaning, queued_targets, submit_passes
+from story_speak.runtime.story_jobs import attributing, cleaning, queued_targets, submit_passes
 from story_speak.audio.voices import library_voices, voice_library, voice_named_for
 
 HERE = Path(__file__).resolve().parent
@@ -172,6 +172,7 @@ templates.env.globals.update(
     passes=PASS_NAMES, fresh_passes=FRESH_PASSES, tab_passes=TAB_PASSES, confidence_threshold=SPEAKER_CONFIDENCE,
     pass_services=PASS_SERVICES, service_labels=SERVICE_LABELS,
     built_in=views.BUILT_IN, same_voice=views.SAME_VOICE, narrator=NARRATOR, unknown=UNKNOWN, max_pause=MAX_PAUSE_SECONDS,
+    inline_diff=views.inline_diff, pronoun_choices=PRONOUNS,
 )
 templates.env.filters["qs"] = query_string
 templates.env.filters["slug"] = slug
@@ -461,7 +462,8 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
             page=paged([r for r in rows if r.paragraph in to_review] if show else rows), show=show, to_review=len(to_review),
             first_review=flagged[0] if flagged else None, next_review=dict(zip(flagged, flagged[1:])),
             speakers=views.speakers_of(views.cast_of(story)), chapter_at=views.chapter_segment_starts(story),
-            unattributed=format_numbers(set(story.unattributed())), exchange_at=views.script_exchanges(story),
+            unattributed=format_numbers(set(story.unattributed())),
+            attributing=attributing(runner, story),
             **views.script_line_marks(story),
         )
     elif tab == "chunks":
@@ -525,7 +527,7 @@ def save_speaker(
     request: Request, name: str, speaker: str, voice: str = Form(...), names: str = Form(""), description: str = Form(""),
     temperature: str = Form(""), top_p: str = Form(""), top_k: str = Form(""), repetition_penalty: str = Form(""),
     dialogue_voice: str = Form(views.SAME_VOICE), base_effect: str = Form(NO_EFFECT), base_strength: float = Form(0),
-    narration_effect: str = Form(NO_EFFECT), narration_strength: float = Form(0),
+    narration_effect: str = Form(NO_EFFECT), narration_strength: float = Form(0), pronouns: str = Form(""),
 ):
     story = open_story(name)
     try:
@@ -534,7 +536,7 @@ def save_speaker(
         speaking_choice = None if dialogue_voice == views.SAME_VOICE else dialogue_voice
         story.write_cast(update_speaker(story.cast(), speaker, voice_choice, names, description, sampling, speaking_choice,
                                         base_effect, base_strength, narration_effect=narration_effect,
-                                        narration_strength=narration_strength))
+                                        narration_strength=narration_strength, pronouns=pronouns))
         note = ("ok", f"Saved {speaker}. Voice and sampling changes show up as outdated chunks to re-render.")
     except ValueError as e:
         note = ("error", str(e))
@@ -1253,11 +1255,13 @@ def save_pronunciations(request: Request, name: str, respellings: str = Form("")
     return response
 
 
-# Queues attribute for just these paragraphs, leaving the rest of the script as it is.
+# Queues attribute for just these paragraphs, or from start to the end, leaving the rest of the script as it is.
 @app.post("/story/{name}/reattribute", response_class=HTMLResponse)
-def reattribute(name: str, paragraphs: str = Form("")):
+def reattribute(name: str, paragraphs: str = Form(""), start: str = Form("")):
     story = open_story(name)
     numbers = [row.paragraph for row in story.segments()]
+    if start.strip():
+        paragraphs = f"{start.strip()}-{max(numbers, default=0)}"
     if not paragraphs.strip():
         return HTMLResponse('<span class="note error">Type the paragraph numbers to re-attribute, e.g. 3, 9-12.</span>')
     try:

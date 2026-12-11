@@ -25,7 +25,7 @@ from story_speak.web import server
 from story_speak.web import storage
 from story_speak.web import views
 from story_speak.web import app as webapp
-from story_speak.runtime.jobs import Job, Step
+from story_speak.runtime.jobs import Job, Progress, Step
 from story_speak.lab.audio import join
 from test_lab_audio import silence, speech
 from story_speak.runtime.story_jobs import PASS_ARGUMENTS, pass_step
@@ -105,6 +105,20 @@ def test_describe_queues_one_speaker_and_the_cards_wait_for_it(client, monkeypat
 # Catches the other cards' voice pickers going stale when one speaker's voice changes, so a duplicate voice is missed,
 # or two speakers whose names slug alike ("Mr. Hale", "Mr Hale", or names with no Latin letters) sharing an id, so
 # every card's picker takes the same update.
+# Catches a character's pronouns not saving from the Cast tab, not showing as chosen, or saving something attribute
+# can't read.
+def test_a_characters_pronouns_save_from_the_cast_tab(client):
+    http, work = client
+    story = Story(work / "alpha")
+    story.write_cast(CAST)
+
+    page = http.post("/story/alpha/cast/Holmes", data={"voice": "built-in", "pronouns": "he"}).text
+    refused = http.post("/story/alpha/cast/Holmes", data={"voice": "built-in", "pronouns": "it"}).text
+
+    assert '<option value="he" selected>he</option>' in page
+    assert story.cast().characters[0].pronouns == "he" and "Pronouns must be one of" in refused
+
+
 def test_choosing_a_voice_redraws_who_uses_it_in_every_other_cards_picker(client, tmp_path):
     http, work = client
     for voice in ("gravel", "soft"):
@@ -256,7 +270,7 @@ def test_a_suggested_narration_edit_shows_on_the_script_until_taken_or_turned_do
     http.post("/story/alpha/script/p1s0/suggestion")
     kept = story.attributed()[1].spans[0]
 
-    assert "Suggested: “He waited.”" in page and "Suggested:" not in taken
+    assert '<span class="diff">He <del>waited by the door for a long time.</del> <ins>waited.</ins> </span>' in page and "Suggested:" not in taken
     assert (rewritten.action, rewritten.text, rewritten.needs_review, rewritten.suggested) == ("rewrite", "He waited.", False, None)
     assert (kept.action, kept.text, kept.needs_review, kept.suggested) == ("keep", "He waited by the door for a long time.", False, None)
 
@@ -383,7 +397,8 @@ def test_the_event_stream_can_send_a_job_queued_from_the_ui(tmp_path):
     assert (sent["jobs"][0]["scope"], sent["jobs"][0]["subject"], sent["jobs"][0]["steps"]) == ("story", "bohemia", ["attribute"])
 
 
-# Catches the re-attribute form being swallowed by another route (it once matched the script line editor's URL).
+# Catches the re-attribute form being swallowed by another route (it once matched the script line editor's URL), and
+# "from here" not running to the story's last paragraph.
 def test_re_attributing_paragraphs_queues_attribute_for_just_those(client, monkeypatch):
     http, _ = client
     queued = []
@@ -391,10 +406,11 @@ def test_re_attributing_paragraphs_queues_attribute_for_just_those(client, monke
 
     page = http.post("/story/alpha/reattribute", data={"paragraphs": "0, 1"})
     refused = http.post("/story/alpha/reattribute", data={"paragraphs": "7"})
+    from_here = http.post("/story/alpha/reattribute", data={"start": "1"})
 
-    [(_, _, _, [step])] = queued
-    command = step.prepare()
-    assert page.status_code == 200 and step.name == "attribute" and command[command.index("--only") + 1] == "0, 1"
+    commands = [step.prepare() for (_, _, _, [step]) in queued]
+    assert page.status_code == 200 and from_here.status_code == 200
+    assert [c[c.index("--only") + 1] for c in commands] == ["0, 1", "1-1"]
     assert "outside 0-1" in refused.text
 
 
@@ -1109,6 +1125,24 @@ def test_a_flagged_card_shows_the_rewrite_and_accept_applies_it(client):
     assert "<ins>for</ins>" in tab and "the script uses the original until you accept it" in tab
     assert 'class="neighbour"' not in tab and re.search(r'class="neighbour"[^>]*>Then the bell rang\.', flagged)
     assert story.cleaned()[0].cleaned == ["He waited for hours."] and "badge warn" not in accepted
+
+
+# Catches the Script tab not showing which paragraph a running attribute job is on (progress counts segments from 1),
+# or showing it for another step's progress.
+def test_the_script_tab_marks_the_paragraph_attribute_is_working_on(client, monkeypatch):
+    http, work = client
+    story = Story(work / "alpha")
+    job = Job(1, "story", "alpha", work, [Step("attribute", None, lambda: None)], status="running", current="attribute",
+              progress=Progress("Paragraph", 2, 2))
+    monkeypatch.setattr(webapp.runner, "jobs", [job])
+    second = story.script_segments()[1].paragraph
+
+    working = http.get("/story/alpha/script").text
+    job.current = "chunk"
+    other = http.get("/story/alpha/script").text
+
+    assert working.count("attributing…") == 1
+    assert "attributing…" in working.partition(f'id="script-{second}"')[2] and "attributing…" not in other
 
 
 # Catches Clean again cleaning the whole story or the edit not being saved before it's cleaned again, and a card that
@@ -2140,24 +2174,6 @@ def test_found_in_opens_the_stretch_the_cast_pass_read_in_a_modal(client):
     assert re.search(r'class="found-paragraph found">\s*<a[^>]*>¶ 4<', found) and "names appear here" not in found
     assert "None of Sherlock's names appear here" in unnamed
     assert shown(older) == ["2", "3", "4", "5"] and nowhere.status_code == 404
-
-
-# Catches the Script tab not showing where an exchange runs and who's in it.
-def test_the_script_tab_brackets_an_exchange(client):
-    http, work = client
-    story = Story(work / "gamma")
-    cast = Cast(voice_library="", narrator=Narrator(), characters=[Character(name="Alice"), Character(name="Bob")])
-    texts = ['"Hi, Alice," said Bob.', '"Hello."', '"Busy?"', '"Very."', '"Same here," said Bob.']
-    segments = [SegmentedParagraph(paragraph=i, text=t, spans=split_spans(t, i)) for i, t in enumerate(texts)]
-    story.write_cast(cast)
-    story.write_segments(segments)
-    for row, speaker in zip(segments, ["Bob", "Alice", "Bob", "Alice", "Bob"]):
-        story.save_attributed(attributed(row.paragraph, *(line(s.id, s.kind, s.text, speaker) for s in row.spans
-                                                          if s.kind == "dialogue")))
-
-    page = http.get("/story/gamma/script").text
-
-    assert "exchange · Bob ⇄ Alice · 5 turns" in page and page.count("in-exchange") == 5
 
 
 # Catches the speaker filter matching by text instead of who says a line, the narrator matching on narration (which is

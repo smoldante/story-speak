@@ -3,9 +3,9 @@ from argparse import Namespace
 from story_speak import pipeline
 import pytest
 from story_speak.text.cleanup import TONE_EXCLAMATIONS_RULE
-from story_speak.core.schema import Answer, Cast, CleanOptions, Narrator, SegmentedParagraph, Span
+from story_speak.core.schema import Answer, AttributedParagraph, Cast, CleanOptions, Narrator, SegmentedParagraph, Span
 from story_speak.core.store import Story
-from story_speak.cast.reviews import edit_cleaned
+from story_speak.cast.reviews import SpanReview, edit_cleaned
 from story_speak.cast.script_edits import sound_line
 
 
@@ -157,6 +157,30 @@ def test_attribute_redoes_only_the_paragraphs_asked_for(tmp_path, monkeypatch):
     assert saved == [0, 1, 2, 1, 2]
     with pytest.raises(SystemExit, match="Paragraph 7 is outside 0-2"):
         attribute(tmp_path, only="7")
+
+
+# Catches a re-run overwriting a speaker you chose by answering its question (answers weren't marked as yours, so only
+# Script tab edits survived), and a question that only took its default being kept as if you'd chosen it.
+def test_attributing_again_keeps_speakers_you_chose_by_answering_their_question(tmp_path, monkeypatch):
+    story = Story(tmp_path)
+    story.write_segments([SegmentedParagraph(paragraph=i, text='"Hello."', spans=[Span(id=f"p{i}s0", kind="dialogue", text="Hello.")])
+                          for i in range(2)])
+    story.write_cast(Cast.model_validate({"voice_library": "", "narrator": {}, "characters": [
+        {"name": "Alice", "description": ""}, {"name": "Bob", "description": ""}]}))
+    model = lambda client, classifier, paragraph, *rest: (AttributedParagraph.model_validate({"paragraph": paragraph.paragraph, "spans": [
+        {**s.model_dump(), "source": s.text, "speaker": "Bob", "delivery": "neutral", "tags": [], "action": "keep", "needs_review": False}
+        for s in paragraph.spans]}), {})
+    monkeypatch.setattr(pipeline, "attribute_paragraph", model)
+    monkeypatch.setattr(pipeline, "client_from", lambda args: None)
+    attribute(tmp_path)
+    for row, status in zip(story.attributed(), ["answered", "open"]):
+        question = SpanReview().question(row, row.spans[0].id, ["Bob", "Alice"], "")
+        story.save_attributed(SpanReview().resolve(row, question, Answer(choice="2")))
+        story.record_question(question, status, Answer(choice="2"))
+
+    attribute(tmp_path, only="0-1")
+
+    assert [(r.spans[0].speaker, r.spans[0].edited) for r in story.attributed()] == [("Alice", True), ("Bob", False)]
 
 
 # Catches attributing a paragraph again throwing away a line you edited by hand (here made Tom's groan), which lost

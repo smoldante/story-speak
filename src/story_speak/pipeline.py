@@ -12,10 +12,12 @@ from story_speak.cast.attribution import (
     CONTEXT_PARAGRAPHS,
     CastStyle,
     DEFAULT_CAST_STYLE,
-    PRONOUN,
     apply_labels,
     assign_speaker,
     attribution_rules,
+    beat_pronouns,
+    is_pronoun,
+    pronoun_fits,
     attribute_prompt,
     attribute_schema,
     build_cast,
@@ -28,7 +30,7 @@ from story_speak.cast.attribution import (
 )
 from story_speak.cast.carry_over import carry_script
 from story_speak.cast.exchanges import resolve_exchanges
-from story_speak.cast.script_edits import keep_hand_edits
+from story_speak.cast.script_edits import answers_as_edits, keep_hand_edits
 from story_speak.core.profiler import run_profiled
 from story_speak.text.cleanup import (
     CLEAN_SCHEMA,
@@ -72,7 +74,8 @@ from story_speak.text.script_lines import Paragraph
 from story_speak.text.segment import split_paragraphs, split_spans
 from story_speak.runtime.services import Service, chatterbox_launcher, is_local, llama_launcher, writer_launcher
 from story_speak.core.settings import SETTINGS_PATH, Settings, load_settings
-from story_speak.cast.speakers import SPEAKER_CONFIDENCE, LlamaChoiceClassifier, classify, speaker_descriptions, speaker_prompt
+from story_speak.cast.speakers import (SOMEONE_ELSE, SPEAKER_CONFIDENCE, LlamaChoiceClassifier, Roster, classify,
+                                       speaker_descriptions, speaker_prompt)
 from story_speak.core.store import Branch, Story, StoryError, story_at
 from story_speak.audio.voices import library_voices, missing_voices, resolve_voice, voice_named_for
 
@@ -283,7 +286,7 @@ def run_cast(args):
     story.discard_questions("narrator")
 
     style = CAST_STYLES[args.cast_style]
-    found, narrator_names, skipped = [], [], []
+    found, narrator_names, narrator_pronouns, skipped = [], [], [], []
     windows = cast_windows(segments)
     texts = ["\n\n".join(row.text for row in window) for window in windows]
     clean_of = story.paragraph_map()["clean_of"]
@@ -297,8 +300,10 @@ def run_cast(args):
             continue
         found += [c | {"paragraph": clean_of[c["paragraph"]], "window": read} for c in speaking_characters(result["characters"], window)]
         narrator_names.append(result["narrator_name"])
+        narrator_pronouns += [result["narrator_pronouns"]] if result.get("narrator_pronouns") else []
     library = os.path.relpath(args.voices.resolve(), story.work.resolve())
     cast = build_cast(found, library, style, "\n\n".join(texts))
+    cast.narrator.pronouns = Counter(narrator_pronouns).most_common(1)[0][0] if narrator_pronouns else ""
     story.write_cast(cast)
 
     candidates = narrator_candidates(narrator_names)
@@ -338,8 +343,10 @@ def ask_labels(
     return labels
 
 
-# Picks each dialogue line's speaker by asking the model to choose from the cast; explicit tags like "I said" decide
-# outright. Also returns the model's scores for each line it was asked about, by span id.
+# Picks each dialogue line's speaker by asking the model to choose from the roster, or the whole cast; explicit tags like
+# "I said" decide outright. A pronoun tag ("she said") or a pronoun opening the narration after the line in the same
+# paragraph ("She held out the key…") leaves only the people it can mean, which decides it when that's one person. A
+# line the model gives to someone off the roster is asked again with the whole cast and goes to review. Also returns the model's scores for each line it was asked about, by span id.
 def classify_speakers(
     classifier,
     row: AttributedParagraph,
@@ -349,29 +356,42 @@ def classify_speakers(
     cast: Cast,
     lookup: dict[str, str],
     neighbours: tuple[SegmentedParagraph | None, SegmentedParagraph | None] = (None, None),
+    roster: list[str] | None = None,
 ) -> tuple[AttributedParagraph, dict[str, dict[str, float]]]:
     rules, _, _ = attribution_rules(paragraph, lookup, *neighbours)
+    beats = beat_pronouns(paragraph)
     descriptions = speaker_descriptions(cast)
     everyone = [NARRATOR, *(c.name for c in cast.characters)]
+    narrowed = roster is not None and set(roster) != set(everyone)
     scored = {}
     for span in [s for s in paragraph.spans if s.kind == "dialogue"]:
         rule = rules.get(span.id)
         if rule == UNKNOWN:
             continue
-        if rule and rule != PRONOUN:
+        if rule and not is_pronoun(rule):
             row = assign_speaker(row, span.id, rule, 1.0, SPEAKER_CONFIDENCE)
             continue
-        options = [s for s in everyone if not (rule == PRONOUN and s == NARRATOR)]
+
+        def fitting(pool: list[str], pronoun=rule or beats.get(span.id)) -> list[str]:
+            kept = [s for s in pool if s == SOMEONE_ELSE or pronoun_fits(pronoun, s, cast)] if pronoun else pool
+            return kept or pool
+
+        choose = lambda pool: classify(classifier, fitting(pool),
+                                       lambda order: speaker_prompt(previous, paragraph, span.id, next_text, order, descriptions))
         try:
-            scores = classify(
-                classifier, options, lambda order: speaker_prompt(previous, paragraph, span.id, next_text, order, descriptions)
-            )
+            scores = choose([*roster, SOMEONE_ELSE]) if roster and narrowed else choose(everyone)
+            off_roster = max(scores, key=lambda speaker: scores[speaker]) == SOMEONE_ELSE
+            if off_roster:
+                scores = choose(everyone)
         except RuntimeError as e:
             print(f"  {e}; keeping the first pass's speaker for {span.id}")
             continue
         best = max(scores, key=lambda speaker: scores[speaker])
         row = assign_speaker(row, span.id, best, scores[best], SPEAKER_CONFIDENCE)
-        scored[span.id] = scores
+        if off_roster:
+            row = row.model_copy(update={"spans": [s.model_copy(update={"needs_review": True}) if s.id == span.id else s
+                                                   for s in row.spans]})
+        scored[span.id] = {name: score for name, score in scores.items() if name != SOMEONE_ELSE}
     return row, scored
 
 
@@ -381,6 +401,7 @@ def classify_speakers(
 def attribute_paragraph(
     client, classifier, paragraph: SegmentedParagraph, previous: list[AttributedParagraph],
     neighbours: tuple[SegmentedParagraph | None, SegmentedParagraph | None], cast: Cast, lookup: dict[str, str],
+    roster: list[str] | None = None,
 ) -> tuple[AttributedParagraph, dict[str, dict[str, float]]]:
     if not any(s.kind == "dialogue" for s in paragraph.spans):
         return apply_labels(paragraph, narration_only_labels(paragraph), lookup, *neighbours), {}
@@ -388,7 +409,7 @@ def attribute_paragraph(
     speakers = [NARRATOR, UNKNOWN, *(c.name for c in cast.characters)]
     labels = ask_labels(client, paragraph, previous, next_text, cast, speakers)
     row = apply_labels(paragraph, labels, lookup, *neighbours)
-    return classify_speakers(classifier, row, paragraph, previous, next_text, cast, lookup, neighbours)
+    return classify_speakers(classifier, row, paragraph, previous, next_text, cast, lookup, neighbours, roster)
 
 
 def run_attribute(args):
@@ -403,13 +424,16 @@ def run_attribute(args):
 
     lookup = speaker_lookup(cast)
     speakers = [NARRATOR, UNKNOWN, *(c.name for c in cast.characters)]
-    done = {row.paragraph: row for row in story.attributed()}
+    chosen = {r.question.data.span: r.question.data.speakers[int(r.answer.choice) - 1] for r in story.questions()
+              if r.status == "answered" and r.question.kind == "span" and r.answer and r.answer.choice.isdigit()}
+    done = {row.paragraph: answers_as_edits(row, chosen) for row in story.attributed()}
     numbers = [row.paragraph for row in segments]
     try:
         todo = parse_numbers(args.only, min(numbers), max(numbers), "paragraph") if args.only else set(story.unattributed())
     except ValueError as e:
         raise SystemExit(str(e))
     review = SpanReview()
+    roster = Roster(cast, lookup)
     client = None
     scores: dict[str, dict[str, float]] = {}
     previous_of = lambda position: [done[p.paragraph] for p in segments[max(0, position - CONTEXT_PARAGRAPHS):position]
@@ -424,7 +448,7 @@ def run_attribute(args):
         client = client or (client_from(args) if any(s.kind == "dialogue" for s in paragraph.spans) else None)
         with timer(f"Paragraph {position + 1}/{len(segments)}"):
             row, scored = attribute_paragraph(client, LlamaChoiceClassifier(args.llm_url, args.model), paragraph,
-                                              previous_of(position), neighbours, cast, lookup)
+                                              previous_of(position), neighbours, cast, lookup, roster.at(position, segments, done))
         row = keep_hand_edits(row, done.get(paragraph.paragraph))
         scores.update(scored)
         story.save_attributed(row)

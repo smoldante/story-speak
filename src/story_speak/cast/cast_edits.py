@@ -2,7 +2,7 @@ import re
 
 from pydantic import ValidationError
 from story_speak.audio.effects import effect_named, load_library, strength_problem
-from story_speak.core.schema import NARRATOR, NO_EFFECT, UNKNOWN, Cast, Character, EffectLibrary, SamplingOverride
+from story_speak.core.schema import NARRATOR, NO_EFFECT, PRONOUNS, UNKNOWN, Cast, Character, EffectLibrary, SamplingOverride
 
 
 def _character(cast: Cast, name: str) -> Character:
@@ -56,13 +56,16 @@ def update_speaker(
     cast: Cast, speaker: str, voice: str | None, aliases: str, description: str, sampling: SamplingOverride,
     dialogue_voice: str | None = None, base_effect: str = NO_EFFECT, base_strength: float = 0,
     library: EffectLibrary | None = None, narration_effect: str = NO_EFFECT, narration_strength: float = 0,
+    pronouns: str = "",
 ) -> Cast:
+    if pronouns not in PRONOUNS:
+        raise ValueError(f"Pronouns must be one of {', '.join(p or 'not set' for p in PRONOUNS)}.")
     library = library or load_library()
     strength = _checked_effect(library, base_effect, base_strength)
     cast = cast.model_copy(deep=True)
     if speaker == NARRATOR:
         cast.narrator.voice, cast.narrator.names, cast.narrator.sampling = voice, _names(aliases), sampling
-        cast.narrator.description = description.strip()
+        cast.narrator.description, cast.narrator.pronouns = description.strip(), pronouns
         cast.narrator.dialogue_voice, cast.narrator.base_effect, cast.narrator.base_strength = dialogue_voice, base_effect, strength
         cast.narrator.narration_effect = narration_effect
         cast.narrator.narration_strength = _checked_effect(library, narration_effect, narration_strength)
@@ -70,6 +73,7 @@ def update_speaker(
     character = _character(cast, speaker)
     character.voice, character.aliases, character.description = voice, _names(aliases, exclude=speaker), description.strip()
     character.sampling, character.base_effect, character.base_strength = sampling, base_effect, strength
+    character.pronouns = pronouns
     return cast
 
 

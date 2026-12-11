@@ -484,6 +484,11 @@ document.addEventListener("htmx:afterRequest", (event) => {
     htmx.ajax("GET", location.href, { target: "#page-chips", select: "#page-chips", swap: "morph:outerHTML" });
 });
 
+// The Script tab follows a running attribute job: each paragraph it finishes shows, and the next one shows as attributing.
+document.body.addEventListener("story-progress", () => {
+  if (document.body.dataset.tab === "script") refreshStoryView();
+});
+
 // On the paragraph page every layer shows the same paragraph, so a save on one layer redraws the others from the files.
 document.body.addEventListener("story-edited", () => {
   if (document.body.dataset.tab === "paragraph") refreshStoryView();

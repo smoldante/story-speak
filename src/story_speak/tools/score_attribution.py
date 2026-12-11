@@ -49,12 +49,26 @@ def mistakes(story: Story, labels: list[dict]) -> list[tuple[dict, str]]:
     return wrong
 
 
+# Sets every labelled line before paragraph `until` to its label as a hand edit, as if you'd fixed the script that far.
+def fix_until(story: Story, labels: list[dict], until: int) -> None:
+    speaker_of = {(int(l["paragraph"]), int(l["line"])): l["speaker"] for l in labels if int(l["paragraph"]) < until}
+    for row in story.attributed():
+        lines = [s.id for s in row.spans if s.kind == "dialogue"]
+        fixed = {lines[i]: who for (p, i), who in speaker_of.items() if p == row.paragraph and i < len(lines)}
+        if fixed:
+            story.save_attributed(row.model_copy(update={"spans": [
+                s.model_copy(update={"speaker": fixed[s.id], "edited": True, "needs_review": False}) if s.id in fixed else s
+                for s in row.spans]}))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Score attribute against a hand-labelled sample.")
     parser.add_argument("sample", type=Path, help="the sample's .txt")
     parser.add_argument("--labels", type=Path, help="its labels .tsv; defaults to labels/<sample>.tsv beside it")
     parser.add_argument("--cast", type=Path, help="its cast .json; defaults to labels/<sample>.cast.json beside it")
     parser.add_argument("--work", type=Path, required=True, help="a new folder to attribute the sample in")
+    parser.add_argument("--known-until", type=int, help="fix every line before this paragraph by hand, then "
+                        "re-attribute from it and score only the lines after")
     args = parser.parse_args()
     folder = args.sample.parent / "labels"
     labels = labels_of(args.labels or folder / f"{args.sample.stem}.tsv")
@@ -62,6 +76,12 @@ def main():
     pipeline = build_parser(load_settings())
     run_segment(pipeline.parse_args(["segment", str(story.work)]))
     run_attribute(pipeline.parse_args(["attribute", str(story.work), "--ask-timeout", "0"]))
+    if args.known_until is not None:
+        fix_until(story, labels, args.known_until)
+        last = max(row.paragraph for row in story.script_segments())
+        run_attribute(pipeline.parse_args(["attribute", str(story.work), "--ask-timeout", "0",
+                                           "--only", f"{args.known_until}-{last}"]))
+        labels = [l for l in labels if int(l["paragraph"]) >= args.known_until]
     wrong = mistakes(story, labels)
     for label, given in wrong:
         print(f"¶{label['paragraph']}.{label['line']} {label['starts']}…  {label['speaker']} → {given}")
