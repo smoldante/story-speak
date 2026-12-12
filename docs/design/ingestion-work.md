@@ -101,6 +101,15 @@ Specs: [ingestion plan](ingestion-plan.md) · [story model](story-model.md) · [
   only tags and hand edits anchor; a tagged line with narration anchors the runs either side. Vocatives, action beats,
   pronoun anchors and the Script tab view are gone (see [exchanges](exchanges.md)). Holmes: 3 of 71 wrong, 10
   questions. Jane Eyre: 10 of 107 wrong, 44 questions. Without exchanges at all: 14 and 19 wrong.
+- [x] **Attribute without the JSON labeller.** The labeller's reply (speaker, delivery, tags, action, rewrite for every
+  span) was 78% of attribute's time on Qwen3.5 9B, and its speaker was overwritten by the classifier anyway. Now the
+  rules go first, the model writes only for narration that mentions speaking and that no rule settles (11 spans in Jane
+  Eyre, 3 in Holmes), and delivery is a one-token pick like the speaker. The model is a hybrid, so llama-server reuses
+  a prompt only when it's identical: every call re-reads its whole prompt, and time is calls × prompt length. So the
+  reversed-order ask happens only when the first answer is under 90%, delivery is asked once with one paragraph of
+  context, and the speaker prompt leaves deliveries out of its context. Jane Eyre: 229 s → 65 s, 10 of 107 wrong.
+  Holmes: 37 s, 1 of 71 wrong. Delivery has no labels yet: one order and both orders agree on 63% of lines, and the
+  old labeller and the new pick on 44%, so it's unmeasured.
 - [x] **Tags with a trailing phrase.** Narration after a quote that opens with a tag and goes on ("said Holmes,
   shutting his eyes once more", "murmured Holmes without opening his eyes. For many years…") names the quote's
   speaker and is kept as written. The name must be followed by punctuation or a word like "without", "as" or "while",

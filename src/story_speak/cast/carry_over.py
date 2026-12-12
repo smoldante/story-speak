@@ -1,10 +1,11 @@
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from story_speak.cast.attribution import apply_labels, narration_only_labels, speaker_lookup
+from story_speak.cast.attribution import apply_labels, plain_labels, speaker_lookup
 from story_speak.cast.reviews import settle_questions
-from story_speak.core.schema import UNKNOWN, AttributedParagraph, AttributedSpan, SegmentedParagraph, Span
+from story_speak.core.schema import ATTRIBUTED, CHAPTERS, SEGMENTS, UNKNOWN, AttributedParagraph, AttributedSpan, SegmentedParagraph, Span
 from story_speak.core.store import Story
+from story_speak.text.segment import split_paragraphs, split_spans
 
 SIMILAR_TEXT = 0.6
 
@@ -68,9 +69,9 @@ def carry_over(previous: list[AttributedParagraph], segments: list[SegmentedPara
     carried = Carried(rows=[])
     for position, paragraph in enumerate(segments):
         if paragraph.paragraph not in todo:
-            carried.rows.append(kept[paragraph.paragraph])
+            carried.rows += [kept[paragraph.paragraph]] if paragraph.paragraph in kept else []
             continue
-        labels = [label for label, s in zip(narration_only_labels(paragraph), paragraph.spans) if s.kind == "narration"]
+        labels = [label for label, s in zip(plain_labels(paragraph), paragraph.spans) if s.kind == "narration"]
         before = segments[position - 1] if position else None
         after = segments[position + 1] if position + 1 < len(segments) else None
         spans = []
@@ -86,9 +87,9 @@ def carry_over(previous: list[AttributedParagraph], segments: list[SegmentedPara
     return carried
 
 
-# Carries the script onto changed segments and says what happened. Paragraphs named in `only` match just their own old
-# lines and nothing else is touched; otherwise lines can follow their text anywhere in the story. The script as it was is
-# kept in attributed.jsonl.before-carry.
+# Carries the script onto changed segments and says what happened. Lines follow their text anywhere in the story, so a
+# paragraph added above (a Clean edit that split one) shifts nothing; with `only`, just those paragraphs are rebuilt and
+# every other row is left as it is. The script as it was is kept in attributed.jsonl.before-carry.
 def carry_script(story: Story, only: set[int] | None = None) -> str:
     story.require("attribute")
     rows, segments, todo = story.attributed(), story.script_segments(), set(story.unattributed())
@@ -97,17 +98,39 @@ def carry_script(story: Story, only: set[int] | None = None) -> str:
     if not todo:
         return "The script already matches the segments; nothing to carry over."
     story.keep_attributed_copy("before-carry")
-    lookup = speaker_lookup(story.cast())
-    if only is None:
-        carried = carry_over(rows, segments, todo, lookup)
-    else:
-        carried = carry_over([r for r in rows if r.paragraph in todo], [s for s in segments if s.paragraph in todo], todo, lookup)
+    carried = carry_over(rows, segments, todo, speaker_lookup(story.cast()))
+    if only is not None:
         carried.rows = sorted({**{r.paragraph: r for r in rows}, **{r.paragraph: r for r in carried.rows}}.values(), key=lambda r: r.paragraph)
     story.write_attributed(carried.rows)
     follow_moved_lines(story, carried)
     settle_questions(story)
     return (f"Carried {len(todo)} paragraph{'s' if len(todo) != 1 else ''}: {carried.exact} lines unchanged, {carried.close} with "
             f"changed text, {carried.new} new; {len(carried.moved)} line ids moved.")
+
+
+# The cleaned text split into paragraphs and spans, as the segment pass writes them.
+def segmented(story: Story) -> list[SegmentedParagraph]:
+    return [SegmentedParagraph(paragraph=i, text=text, spans=split_spans(text, i))
+            for i, text in enumerate(split_paragraphs(story.cleaned_text()))]
+
+
+# After a clean change that split or joined paragraphs, segments the story again, moves the chapters that start after
+# the change, and carries the whole script onto the new numbers. Says what it did, or None when the paragraph count held.
+def follow_paragraph_count(story: Story) -> str | None:
+    if not story.has(SEGMENTS):
+        return None
+    old, rows = story.segments(), segmented(story)
+    if len(rows) == len(old):
+        return None
+    changed_at = next((i for i, (was, now) in enumerate(zip(old, rows)) if was.text != now.text), min(len(old), len(rows)))
+    if story.has(CHAPTERS):
+        shift = len(rows) - len(old)
+        chapters = story.chapters()
+        story.write_chapters(chapters.model_copy(update={"chapters": [
+            c.model_copy(update={"start": max(changed_at, c.start + shift)}) if c.start > changed_at else c for c in chapters.chapters]}))
+    story.write_segments(rows)
+    moved = f"The paragraph count changed, so the story was segmented again ({len(rows)} paragraphs)."
+    return f"{moved} {carry_script(story)}" if story.has(ATTRIBUTED) else moved
 
 
 # Points voice changes and open speaker questions at the lines' new ids and text; question records move all at once, as

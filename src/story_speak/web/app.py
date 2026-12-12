@@ -52,7 +52,7 @@ from story_speak.core.schema import (
     ENGINE_TEXT_PLANS, NEW_STORY_CLEAN_OPTIONS,
 )
 from story_speak.tools import playground as playground_steps
-from story_speak.cast.carry_over import carry_script
+from story_speak.cast.carry_over import carry_script, follow_paragraph_count
 from story_speak.cast.script_edits import (
     answer_suggestion, edit_segment, edit_span, is_speech, not_speech, reassign_lines, resplit, set_sound, set_speaker, sound_line,
 )
@@ -757,9 +757,11 @@ def save_clean(request: Request, name: str, paragraph: int, choice: str = Form("
         edit_cleaned(story, paragraph, Answer(choice=choice, text=text if choice == "e" else None))
     except ValueError as e:
         return clean_card_page(request, story, name, paragraph, ("error", str(e)), editing=True)
+    followed = follow_paragraph_count(story)
     if choice == "a":
-        return tell_edited(clean_card_page(request, story, name, paragraph, ("ok", "Accepted; its flags are cleared.")))
-    note = ("ok", "Saved. Run segment, then attribute, to carry it through.")
+        note = ("ok", " ".join(filter(None, ["Accepted; its flags are cleared.", followed])))
+    else:
+        note = ("ok", f"Saved. {followed}" if followed else "Saved. Run segment, then attribute, to carry it through.")
     return tell_edited(clean_card_page(request, story, name, paragraph, note))
 
 

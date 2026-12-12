@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from story_speak.cast.attribution import (
-    ATTRIBUTE_SYSTEM,
     CAST_STYLES,
+    NARRATION_SYSTEM,
     CONTEXT_PARAGRAPHS,
     CastStyle,
     DEFAULT_CAST_STYLE,
@@ -18,17 +18,20 @@ from story_speak.cast.attribution import (
     beat_pronouns,
     is_pronoun,
     pronoun_fits,
-    attribute_prompt,
-    attribute_schema,
     build_cast,
     cast_prompt,
     merge_cast,
-    narration_only_labels,
+    narration_prompt,
+    introduced_in,
+    named_in,
+    narration_schema,
     narrator_candidates,
+    plain_labels,
+    unsettled_tags,
     speaker_lookup,
     speaking_characters,
 )
-from story_speak.cast.carry_over import carry_script
+from story_speak.cast.carry_over import carry_script, follow_paragraph_count, segmented
 from story_speak.cast.exchanges import resolve_exchanges
 from story_speak.cast.script_edits import answers_as_edits, keep_hand_edits
 from story_speak.core.profiler import run_profiled
@@ -51,6 +54,7 @@ from story_speak.core.schema import (
     CAST,
     CLEANED,
     CLEANED_TEXT,
+    DELIVERIES,
     ENGINE_TEXT_PLANS,
     NARRATOR,
     FULL_RUN,
@@ -71,11 +75,10 @@ from story_speak.core.schema import (
     SegmentedParagraph,
 )
 from story_speak.text.script_lines import Paragraph
-from story_speak.text.segment import split_paragraphs, split_spans
 from story_speak.runtime.services import Service, chatterbox_launcher, is_local, llama_launcher, writer_launcher
 from story_speak.core.settings import SETTINGS_PATH, Settings, load_settings
-from story_speak.cast.speakers import (SOMEONE_ELSE, SPEAKER_CONFIDENCE, LlamaChoiceClassifier, Roster, classify,
-                                       speaker_descriptions, speaker_prompt)
+from story_speak.cast.speakers import (DELIVERY_SYSTEM, SOMEONE_ELSE, SPEAKER_CONFIDENCE, LlamaChoiceClassifier, Roster,
+                                       classify, delivery_prompt, speaker_descriptions, speaker_prompt)
 from story_speak.core.store import Branch, Story, StoryError, story_at
 from story_speak.audio.voices import library_voices, missing_voices, resolve_voice, voice_named_for
 
@@ -234,14 +237,15 @@ def run_clean(args):
     if changed or not story.has(CLEANED_TEXT):
         story.write_cleaned_text()
     print(f"{len(paragraphs)} paragraphs cleaned in {story.name}")
+    if args.only and (followed := follow_paragraph_count(story)):
+        print(followed)
     report_open_questions(story)
 
 
 def run_segment(args):
     story = story_at(args.work)
     story.require("clean")
-    paragraphs = split_paragraphs(story.cleaned_text())
-    rows = [SegmentedParagraph(paragraph=i, text=text, spans=split_spans(text, i)) for i, text in enumerate(paragraphs)]
+    rows = segmented(story)
     story.write_segments(rows)
     dialogue = sum(1 for row in rows for span in row.spans if span.kind == "dialogue")
     print(f"{len(rows)} paragraphs, {dialogue} dialogue spans segmented in {story.name}")
@@ -326,15 +330,12 @@ def run_cast(args):
     report_open_questions(story)
 
 
-def ask_labels(
-    client, paragraph: SegmentedParagraph, previous: list[AttributedParagraph], next_text: str, cast: Cast, speakers: list[str]
-) -> list[dict]:
-    span_ids = [s.id for s in paragraph.spans]
-    prompt = attribute_prompt(paragraph, previous, next_text, cast)
+# The model's keep, drop or rewrite for narration spans the rules couldn't settle; none for a span with no usable reply.
+def ask_narration(client, paragraph: SegmentedParagraph, span_ids: list[str]) -> list[dict]:
     labels = []
     for _ in range(LLM_ATTEMPTS):
         try:
-            labels = client.complete_json(ATTRIBUTE_SYSTEM, prompt, attribute_schema(span_ids, speakers))["spans"]
+            labels = client.complete_json(NARRATION_SYSTEM, narration_prompt(paragraph, span_ids), narration_schema(span_ids))["spans"]
         except (ValueError, KeyError) as e:
             print(f"  Unusable reply for paragraph {paragraph.paragraph}: {e}")
             continue
@@ -345,7 +346,8 @@ def ask_labels(
 
 # Picks each dialogue line's speaker by asking the model to choose from the roster, or the whole cast; explicit tags like
 # "I said" decide outright. A pronoun tag ("she said") or a pronoun opening the narration after the line in the same
-# paragraph ("She held out the key…") leaves only the people it can mean, which decides it when that's one person. A
+# paragraph ("She held out the key…") leaves only the people it can mean, and anyone the line names is left out; either
+# decides it when that leaves one person. A
 # line the model gives to someone off the roster is asked again with the whole cast and goes to review. Also returns the model's scores for each line it was asked about, by span id.
 def classify_speakers(
     classifier,
@@ -372,8 +374,11 @@ def classify_speakers(
             row = assign_speaker(row, span.id, rule, 1.0, SPEAKER_CONFIDENCE)
             continue
 
-        def fitting(pool: list[str], pronoun=rule or beats.get(span.id)) -> list[str]:
-            kept = [s for s in pool if s == SOMEONE_ELSE or pronoun_fits(pronoun, s, cast)] if pronoun else pool
+        def fitting(pool: list[str], pronoun=rule or beats.get(span.id), named=named_in(span.text, lookup),
+                    introduced=introduced_in(span.text, lookup)) -> list[str]:
+            if self_introduced := [s for s in pool if s in introduced]:
+                return self_introduced
+            kept = [s for s in pool if s == SOMEONE_ELSE or ((not pronoun or pronoun_fits(pronoun, s, cast)) and s not in named)]
             return kept or pool
 
         choose = lambda pool: classify(classifier, fitting(pool),
@@ -395,21 +400,43 @@ def classify_speakers(
     return row, scored
 
 
-# Attributes one segment paragraph as the attribute pass does: narration alone is kept as the narrator's, and a paragraph
-# with dialogue gets the model's labels, the rules over them, then the classifier's pick of each line's speaker. Gives
-# the script row and the classifier's scores by span id.
+# Each dialogue line's delivery, picked by the classifier, unless its tag's verb already gave one ("he snapped").
+def classify_deliveries(
+    classifier, row: AttributedParagraph, paragraph: SegmentedParagraph, previous: list[AttributedParagraph],
+    next_text: str, lookup: dict[str, str], neighbours: tuple[SegmentedParagraph | None, SegmentedParagraph | None],
+) -> AttributedParagraph:
+    _, _, sounds = attribution_rules(paragraph, lookup, *neighbours)
+    spans = []
+    for span in row.spans:
+        if span.kind == "dialogue" and "delivery" not in sounds.get(span.id, {}):
+            try:
+                scores = classify(classifier, DELIVERIES, lambda order: delivery_prompt(
+                    previous[-1:], paragraph, span.id, span.speaker, next_text, order), DELIVERY_SYSTEM, sure_at=0)
+                span = span.model_copy(update={"delivery": max(scores, key=lambda d: scores[d])})
+            except RuntimeError as e:
+                print(f"  {e}; leaving {span.id} neutral")
+        spans.append(span)
+    return row.model_copy(update={"spans": spans})
+
+
+# Attributes one segment paragraph as the attribute pass does: narration alone is kept as the narrator's. In a paragraph
+# with dialogue the rules go first, the model writes only for narration they leave open, and the classifier picks each
+# line's speaker and delivery. Gives the script row and the classifier's speaker scores by span id.
 def attribute_paragraph(
     client, classifier, paragraph: SegmentedParagraph, previous: list[AttributedParagraph],
     neighbours: tuple[SegmentedParagraph | None, SegmentedParagraph | None], cast: Cast, lookup: dict[str, str],
     roster: list[str] | None = None,
 ) -> tuple[AttributedParagraph, dict[str, dict[str, float]]]:
+    labels = {label["id"]: label for label in plain_labels(paragraph)}
     if not any(s.kind == "dialogue" for s in paragraph.spans):
-        return apply_labels(paragraph, narration_only_labels(paragraph), lookup, *neighbours), {}
+        return apply_labels(paragraph, list(labels.values()), lookup, *neighbours), {}
+    open_tags = unsettled_tags(paragraph, lookup, *neighbours)
+    for label in ask_narration(client, paragraph, open_tags) if open_tags else []:
+        labels[label["id"]] |= label
+    row = apply_labels(paragraph, list(labels.values()), lookup, *neighbours)
     next_text = neighbours[1].text if neighbours[1] else ""
-    speakers = [NARRATOR, UNKNOWN, *(c.name for c in cast.characters)]
-    labels = ask_labels(client, paragraph, previous, next_text, cast, speakers)
-    row = apply_labels(paragraph, labels, lookup, *neighbours)
-    return classify_speakers(classifier, row, paragraph, previous, next_text, cast, lookup, neighbours, roster)
+    row, scored = classify_speakers(classifier, row, paragraph, previous, next_text, cast, lookup, neighbours, roster)
+    return classify_deliveries(classifier, row, paragraph, previous, next_text, lookup, neighbours), scored
 
 
 def run_attribute(args):

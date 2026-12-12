@@ -12,8 +12,16 @@ SPEAKER_SYSTEM = """You identify who speaks one line of dialogue in a story, whi
 Use the attribution next to the quote ("she asked", "I said", "Holmes replied") and the flow of the conversation: in back-and-forth dialogue, a reply comes from the other person.
 "I" in narration (outside the quotes) is the narrator. Inside the quotes, everyone says "I" about themselves, so "I" in the line itself says nothing about who speaks. A name inside the quotes is usually the person being spoken to.
 Answer with the letter of one choice only."""
+DELIVERY_SYSTEM = """You direct the voice actors of a multi-voice audiobook. Pick how one line of dialogue should sound when read aloud.
+Take it from the words next to the quote first ("he snapped", "she asked, puzzled", "she murmured softly", "he ordered"), then from what the line says and the scene around it. Most lines are neutral; pick another only when the text gives a reason.
+Answer with the letter of one choice only."""
+DELIVERY_HINTS = {"neutral": "plain, conversational", "amused": "light, teasing, laughing", "excited": "eager, energetic",
+                  "curious": "puzzled, questioning", "tender": "soft, gentle, sad or murmured", "angry": "sharp, snapping, shouting",
+                  "flirty": "playful, purring", "commanding": "ordering, firm"}
 TOP_LOGPROBS = 20
 SPEAKER_CONFIDENCE = 0.65
+# A first answer this sure isn't asked again in the reverse order; position bias only matters when it's unsure.
+SURE_IN_ONE_ORDER = 0.9
 
 
 class ChoiceClassifier(Protocol):
@@ -44,16 +52,22 @@ class LlamaChoiceClassifier:
         return [mass[letter] / total if total else 1 / len(letters) for letter in letters]
 
 
-# Probability per option, asked with the options in order and reversed and averaged, so position bias cancels.
-def classify(classifier: ChoiceClassifier, options: list[str], prompt_for: Callable[[list[str]], str]) -> dict[str, float]:
+# Probability per option. A first answer less sure than sure_at is asked again with the options reversed and the two
+# averaged, so position bias cancels; each ask re-reads the whole prompt, so it costs as much as the first.
+def classify(classifier: ChoiceClassifier, options: list[str], prompt_for: Callable[[list[str]], str],
+             system: str = SPEAKER_SYSTEM, sure_at: float = SURE_IN_ONE_ORDER) -> dict[str, float]:
     if len(options) == 1:
         return {options[0]: 1.0}
-    scores = dict.fromkeys(options, 0.0)
-    for order in (options, options[::-1]):
+
+    def ask(order: list[str]) -> dict[str, float]:
         letters = list(string.ascii_uppercase[: len(order)])
-        for option, probability in zip(order, classifier.probabilities(SPEAKER_SYSTEM, prompt_for(order), letters)):
-            scores[option] += probability / 2
-    return scores
+        return dict(zip(order, classifier.probabilities(system, prompt_for(order), letters)))
+
+    first = ask(options)
+    if max(first.values()) >= sure_at:
+        return first
+    second = ask(options[::-1])
+    return {option: (first[option] + second[option]) / 2 for option in options}
 
 
 def _marked(paragraph: SegmentedParagraph, span_id: str) -> str:
@@ -72,7 +86,7 @@ def speaker_prompt(
     options: list[str],
     descriptions: dict[str, str],
 ) -> str:
-    context = "\n".join(describe_attributed(p) for p in previous) or "(start of story)"
+    context = "\n".join(describe_attributed(p, deliveries=False) for p in previous) or "(start of story)"
     choices = "\n".join(
         f"{letter}. {option}{': ' + descriptions[option] if descriptions.get(option) else ''}"
         for letter, option in zip(string.ascii_uppercase, options)
@@ -82,6 +96,19 @@ def speaker_prompt(
         f"Current paragraph; the line to attribute is marked >> <<:\n{_marked(paragraph, span_id)}\n\n"
         f"Next paragraph:\n{next_text or '(end of story)'}\n\n"
         f"Who says the marked line?\n{choices}\nAnswer:"
+    )
+
+
+def delivery_prompt(previous: list[AttributedParagraph], paragraph: SegmentedParagraph, span_id: str, speaker: str,
+                    next_text: str, options: list[str]) -> str:
+    context = "\n".join(describe_attributed(p) for p in previous) or "(start of story)"
+    choices = "\n".join(f"{letter}. {option}: {DELIVERY_HINTS[option]}" for letter, option in zip(string.ascii_uppercase, options))
+    who = "" if speaker in (UNKNOWN, NARRATOR) else f" {speaker} says it."
+    return (
+        f"Earlier:\n{context}\n\n"
+        f"Current paragraph; the line is marked >> <<:\n{_marked(paragraph, span_id)}\n\n"
+        f"Next paragraph:\n{next_text or '(end of story)'}\n\n"
+        f"How should the marked line sound?{who}\n{choices}\nAnswer:"
     )
 
 

@@ -39,16 +39,11 @@ narrator_name: the first-person narrator's name if the excerpt gives it, otherwi
 narrator_pronouns: "he", "she" or "they" when other characters or the narration refer to the first-person narrator that
 way, otherwise ""."""
 
-ATTRIBUTE_SYSTEM = f"""You prepare fiction for a multi-voice audiobook. The current paragraph is split into numbered spans: dialogue spans are the words inside quotation marks, narration spans are everything else.
+NARRATION_SYSTEM = """You prepare fiction for a multi-voice audiobook, where each character's lines are read in their own voice. In the paragraph, dialogue is inside quotation marks; the listed narration spans sit next to it and mention speaking.
 
-Return one entry for every span:
-- speaker: for dialogue, who says it, using a cast name. Use "{NARRATOR}" for narration and for dialogue spoken by a first-person narrator. Use "{UNKNOWN}" only when the text gives no way to tell.
-- delivery: how the span should sound, one of {", ".join(DELIVERIES)}. Take it from dialogue tags and actions ("he snapped" -> angry, "she asked, puzzled" -> curious, "she murmured softly" -> tender, "she purred" -> flirty, "he ordered" -> commanding); otherwise neutral.
-- tags: for dialogue only, sounds the speaker makes right before speaking the span, only when the text describes them (a sigh, a laugh, a gasp). Narration always has no tags. Usually empty.
-- action: for narration only. "drop" when the span only attributes speech ("she said", "he whispered softly", "asked Tom"); move what it tells you into the dialogue's speaker and delivery. "rewrite" when it mixes attribution with something worth hearing ("she said, slamming the door" -> "She slammed the door."). Otherwise "keep". Dialogue is always "keep".
-- rewrite: the rewritten narration when action is "rewrite", otherwise "".
-
-A name inside the quotes is usually the person being spoken to, not the speaker. Everyone says "I" in their own dialogue, so "I" inside the quotes doesn't mean the narrator; only "I" in the narration ("I said") does. Use the previous paragraphs to follow who is talking in back-and-forth dialogue."""
+Return one entry for each listed span:
+- action: "drop" when the span only attributes speech ("she said", "he whispered softly", "asked Tom"), since the voice already tells the listener who speaks. "rewrite" when it mixes attribution with something worth hearing ("she said, slamming the door" -> "She slammed the door."). Otherwise "keep".
+- rewrite: the rewritten narration when action is "rewrite", otherwise ""."""
 
 
 def strict_object(properties: dict) -> dict:
@@ -81,18 +76,10 @@ def cast_schema(list_limits: dict | None = None, name_limits: dict | None = None
     )
 
 
-def attribute_schema(span_ids: list[str], speakers: list[str]) -> dict:
-    span = strict_object(
-        {
-            "id": {"type": "string", "enum": span_ids},
-            "speaker": {"type": "string", "enum": speakers},
-            "delivery": {"type": "string", "enum": DELIVERIES},
-            "tags": {"type": "array", "items": {"type": "string", "enum": EVENT_TAGS}},
-            "action": {"type": "string", "enum": ACTIONS},
-            "rewrite": {"type": "string"},
-        }
-    )
-    return strict_object({"spans": {"type": "array", "items": span}})
+def narration_schema(span_ids: list[str]) -> dict:
+    span = strict_object({"id": {"type": "string", "enum": span_ids}, "action": {"type": "string", "enum": ACTIONS},
+                          "rewrite": {"type": "string", "maxLength": 300}})
+    return strict_object({"spans": {"type": "array", "items": span, "maxItems": len(span_ids)}})
 
 
 def _plain_words(text: str) -> str:
@@ -239,26 +226,31 @@ def describe_cast(cast: Cast) -> str:
     return "\n".join(lines)
 
 
-def describe_attributed(paragraph: AttributedParagraph) -> str:
-    return "\n".join(f"[{s.speaker}, {s.delivery}] {s.text}" for s in paragraph.spans if s.action != "drop")
+# A paragraph as the script reads it, each span with its speaker, and its delivery unless only who speaks matters.
+def describe_attributed(paragraph: AttributedParagraph, deliveries: bool = True) -> str:
+    return "\n".join(f"[{s.speaker}{f', {s.delivery}' if deliveries else ''}] {s.text}" for s in paragraph.spans
+                     if s.action != "drop")
 
 
-def attribute_prompt(paragraph: SegmentedParagraph, previous: list[AttributedParagraph], next_text: str, cast: Cast) -> str:
-    spans = "\n".join(f"{s.id} ({s.kind}): {s.text}" for s in paragraph.spans)
-    context = "\n\n".join(describe_attributed(p) for p in previous) or "(start of story)"
-    return (
-        f"Cast:\n{describe_cast(cast)}\n\n"
-        f"Previous paragraphs:\n{context}\n\n"
-        f"Next paragraph, for context only:\n{next_text or '(end of story)'}\n\n"
-        f"Current paragraph spans:\n{spans}"
-    )
+def narration_prompt(paragraph: SegmentedParagraph, span_ids: list[str]) -> str:
+    spans = "\n".join(f"{s.id}: {s.text}" for s in paragraph.spans if s.id in span_ids)
+    return f"Paragraph:\n{paragraph.text}\n\nNarration spans:\n{spans}"
 
 
-def narration_only_labels(paragraph: SegmentedParagraph) -> list[dict]:
-    return [
-        {"id": s.id, "speaker": NARRATOR, "delivery": "neutral", "tags": [], "action": "keep", "rewrite": ""}
-        for s in paragraph.spans
-    ]
+# Narration a rule doesn't settle but that mentions speaking, next to a line ("said he, catching the expression"):
+# the only spans that need the model to write anything.
+def unsettled_tags(paragraph: SegmentedParagraph, lookup: dict[str, str], before: SegmentedParagraph | None = None,
+                   after: SegmentedParagraph | None = None) -> list[str]:
+    if not any(s.kind == "dialogue" for s in paragraph.spans):
+        return []
+    _, actions, _ = attribution_rules(paragraph, lookup, before, after)
+    return [s.id for s in paragraph.spans if s.kind == "narration" and s.id not in actions and _SPEECH_VERB_RE.search(s.text)]
+
+
+# Every span kept as it is: narration the narrator's, dialogue's speaker left for the rules and the classifier.
+def plain_labels(paragraph: SegmentedParagraph) -> list[dict]:
+    return [{"id": s.id, "speaker": NARRATOR if s.kind == "narration" else UNKNOWN, "delivery": "neutral", "tags": [],
+             "action": "keep", "rewrite": ""} for s in paragraph.spans]
 
 
 _PRONOUNS = ("he", "she", "they")
@@ -277,6 +269,30 @@ def pronoun_fits(rule: str, speaker: str, cast: Cast) -> bool:
         return cast.narrator.pronouns == rule.strip("<>")
     character = next((c for c in cast.characters if c.name == speaker), None)
     return character is None or character.pronouns in ("", rule.strip("<>"))
+
+
+_INTRODUCING = r"(?:name['’]?s|name is|I['’]m|I am|call me)\s+"
+
+
+def _cast_names(text: str, lookup: dict[str, str], before: str = "", after: str = r"(?!\w)") -> set[str]:
+    names = sorted((k for k, who in lookup.items() if who != UNKNOWN and k not in (NARRATOR, UNKNOWN)), key=len, reverse=True)
+    if not names:
+        return set()
+    pattern = rf"(?<!\w){before}({'|'.join(map(re.escape, names))}){after}"
+    return {lookup[m.group(1).lower()] for m in re.finditer(pattern, text, re.IGNORECASE)}
+
+
+# The cast members a line introduces as its speaker ("Name's Larry.", "I'm Larry").
+def introduced_in(text: str, lookup: dict[str, str]) -> set[str]:
+    return _cast_names(text, lookup, _INTRODUCING, r"(?![\w'’])")
+
+
+# The cast members, narrator included, a line names, so almost certainly isn't said by: people talk to and about
+# others by name, rarely themselves, unless they introduce themselves.
+def named_in(text: str, lookup: dict[str, str]) -> set[str]:
+    return _cast_names(text, lookup) - introduced_in(text, lookup)
+
+
 SPEECH_VERBS = (
     r"(?:said|says|asked|asks|replied|answered|whispered|shouted|yelled|screamed|shrieked|cried|exclaimed|muttered|"
     r"murmured|called|added|teased|continued|laughed|sighed|snapped|mentioned|announced|gasped|told|began|insisted|"

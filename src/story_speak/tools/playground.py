@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from story_speak.cast.attribution import CONTEXT_PARAGRAPHS, apply_labels, attribution_rules, narration_only_labels, speaker_lookup
+from story_speak.cast.attribution import CONTEXT_PARAGRAPHS, apply_labels, attribution_rules, plain_labels, speaker_lookup
 from story_speak.core.schema import (
     CAST,
     ENGINE_TEXT_PLANS,
@@ -131,7 +131,7 @@ def attribute(segments: str, cast: Cast, models: Models | None) -> StepResult:
             row, _ = attribute_paragraph(models.client(), models.classifier(), paragraph, done[-CONTEXT_PARAGRAPHS:],
                                          neighbours, cast, lookup)
         else:
-            narration = [label for label, span in zip(narration_only_labels(paragraph), paragraph.spans) if span.kind == "narration"]
+            narration = [label for label, span in zip(plain_labels(paragraph), paragraph.spans) if span.kind == "narration"]
             row = apply_labels(paragraph, narration, lookup, *neighbours)
         speakers, actions, _ = attribution_rules(paragraph, lookup, *neighbours)
         decided = sorted(set(speakers) | set(actions))
