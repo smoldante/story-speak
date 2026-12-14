@@ -94,6 +94,30 @@ def test_attribute_writes_only_for_narration_the_rules_leave_open():
     assert rows[2].spans[1].suggested == "The voice came from the chair."
 
 
+# Catches the model collapsing a long stretch of narration that happens to mention speaking into a few words.
+def test_a_rewrite_that_cuts_more_than_a_speech_tag_is_asked_again_then_kept_as_written():
+    class Collapser:
+        def __init__(self):
+            self.asked = 0
+
+        def complete_json(self, system, user, schema):
+            self.asked += 1
+            ids = schema["properties"]["spans"]["items"]["properties"]["id"]["enum"]
+            return {"spans": [{"id": i, "action": "rewrite", "rewrite": "Bob spoke."} for i in ids]}
+
+    cast = Cast.model_validate({"voice_library": "", "narrator": {}, "characters": [{"name": "Bob", "description": ""}]})
+    text = ('"Fine," said Bob, and he crossed to the window, where the rain ran in grey sheets down the glass and the '
+            'lamps of the street below burned weakly through the fog.')
+    writer = Collapser()
+
+    row, _ = attribute_paragraph(writer, Picks("Bob", "neutral"), SegmentedParagraph(paragraph=0, text=text, spans=split_spans(text, 0)),
+                                 [], (None, None), cast, speaker_lookup(cast))
+
+    assert writer.asked == 2
+    assert "crossed to the window" in row.spans[1].text
+    assert not row.spans[1].suggested
+
+
 CAST = Cast.model_validate({"voice_library": "", "narrator": {}, "characters": [
     {"name": n, "aliases": a, "description": ""} for n, a in [("Holmes", ["Mr. Holmes"]), ("the King", []), ("Mary", [])]]})
 

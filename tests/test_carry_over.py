@@ -1,7 +1,7 @@
 from argparse import Namespace
 
 from story_speak.cast.attribution import speaker_lookup
-from story_speak.cast.carry_over import carry_over, carry_script, follow_paragraph_count
+from story_speak.cast.carry_over import carry_over, carry_script, follow_clean_edit
 from story_speak.pipeline import run_carry, run_segment
 from story_speak.cast.reviews import SpanReview, edit_cleaned
 from story_speak.core.schema import (Answer, AttributedParagraph, Cast, Chapter, Chapters, Character, CleanedParagraph, Narrator,
@@ -136,8 +136,13 @@ def test_a_clean_edit_that_adds_a_paragraph_carries_the_whole_script_onto_the_ne
     story.save_attributed(row(0, line("p0s0", "narration", "The door opened.", "narrator")))
     story.write_chapters(Chapters(chapters=[Chapter(start=0, title="One"), Chapter(start=2, title="Two")]))
 
+    edit_cleaned(story, 2, Answer(choice="e", text='"Just me, and the cat."'))
+    assert follow_clean_edit(story) == "Segmented again." and story.segments()[2].text == '"Just me, and the cat."'
+    edit_cleaned(story, 2, Answer(choice="e", text='"Just me."'))
+    follow_clean_edit(story)
+
     edit_cleaned(story, 0, Answer(choice="e", text="The door opened.\n\nRain blew in."))
-    followed = follow_paragraph_count(story)
+    followed = follow_clean_edit(story)
 
     assert [(c.start, c.title) for c in story.chapters().chapters] == [(0, "One"), (3, "Two")]
     assert followed and "segmented again (4 paragraphs)" in followed and story.unattributed() == []

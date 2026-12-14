@@ -25,13 +25,14 @@ from story_speak.cast.attribution import (
     introduced_in,
     named_in,
     narration_schema,
+    cuts_too_much,
     narrator_candidates,
     plain_labels,
     unsettled_tags,
     speaker_lookup,
     speaking_characters,
 )
-from story_speak.cast.carry_over import carry_script, follow_paragraph_count, segmented
+from story_speak.cast.carry_over import carry_script, follow_clean_edit, segmented
 from story_speak.cast.exchanges import resolve_exchanges
 from story_speak.cast.script_edits import answers_as_edits, keep_hand_edits
 from story_speak.core.profiler import run_profiled
@@ -237,7 +238,7 @@ def run_clean(args):
     if changed or not story.has(CLEANED_TEXT):
         story.write_cleaned_text()
     print(f"{len(paragraphs)} paragraphs cleaned in {story.name}")
-    if args.only and (followed := follow_paragraph_count(story)):
+    if args.only and (followed := follow_clean_edit(story)):
         print(followed)
     report_open_questions(story)
 
@@ -331,14 +332,20 @@ def run_cast(args):
 
 
 # The model's keep, drop or rewrite for narration spans the rules couldn't settle; none for a span with no usable reply.
+# Asks the model which narration spans to drop or rewrite; a reply that cuts more than a speech tag is asked again, then
+# kept as written.
 def ask_narration(client, paragraph: SegmentedParagraph, span_ids: list[str]) -> list[dict]:
+    texts = {s.id: s.text for s in paragraph.spans}
     labels = []
     for _ in range(LLM_ATTEMPTS):
         try:
-            labels = client.complete_json(NARRATION_SYSTEM, narration_prompt(paragraph, span_ids), narration_schema(span_ids))["spans"]
+            reply = client.complete_json(NARRATION_SYSTEM, narration_prompt(paragraph, span_ids), narration_schema(paragraph, span_ids))["spans"]
         except (ValueError, KeyError) as e:
             print(f"  Unusable reply for paragraph {paragraph.paragraph}: {e}")
             continue
+        labels = [label for label in reply if not cuts_too_much(label, texts[label["id"]])]
+        if len(labels) < len(reply):
+            print(f"  Paragraph {paragraph.paragraph}: a rewrite cut more than a speech tag; asking again")
         if {label["id"] for label in labels} >= set(span_ids):
             break
     return labels

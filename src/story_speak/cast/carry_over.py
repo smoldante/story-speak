@@ -114,14 +114,17 @@ def segmented(story: Story) -> list[SegmentedParagraph]:
             for i, text in enumerate(split_paragraphs(story.cleaned_text()))]
 
 
-# After a clean change that split or joined paragraphs, segments the story again, moves the chapters that start after
-# the change, and carries the whole script onto the new numbers. Says what it did, or None when the paragraph count held.
-def follow_paragraph_count(story: Story) -> str | None:
+# After a clean change, segments the story again. When paragraphs were split or joined, also moves the chapters that
+# start after the change and carries the whole script onto the new numbers. Says what it did, or None when nothing changed.
+def follow_clean_edit(story: Story) -> str | None:
     if not story.has(SEGMENTS):
         return None
     old, rows = story.segments(), segmented(story)
-    if len(rows) == len(old):
+    if rows == old:
         return None
+    if len(rows) == len(old):
+        story.write_segments(rows)
+        return "Segmented again."
     changed_at = next((i for i, (was, now) in enumerate(zip(old, rows)) if was.text != now.text), min(len(old), len(rows)))
     if story.has(CHAPTERS):
         shift = len(rows) - len(old)

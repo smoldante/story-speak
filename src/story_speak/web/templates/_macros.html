@@ -53,16 +53,18 @@
 {% endmacro %}
 
 
-{# Prev, a link to each nearby page (always the first and last, … for the gaps), Next. where tells the top and bottom
+{# Prev, links to the 9 pages around the current one (always the first and last, … for the gaps), Next. where tells the top and bottom
    pagers apart. #}
 {% macro pager(page, q, extra={}, where="top") %}
 {% if page.count > 1 %}
 <div class="pager" data-where="{{ where }}">
   {% if page.number > 1 %}{{ page_link(q, page.number - 1, "◀ Prev", extra) }}{% else %}<span class="disabled">◀ Prev</span>{% endif %}
+  {% set first = [2, [page.number - 4, page.count - 9]|min]|max %}
+  {% set last = [page.count - 1, first + 8]|min %}
   <span class="pages">{% for n in range(1, page.count + 1) %}
     {% if n == page.number %}<b class="current" aria-current="page">{{ n }}</b>
-    {% elif n == 1 or n == page.count or (n - page.number)|abs <= 2 %}{{ page_link(q, n, n, extra) }}
-    {% elif n == 2 or n == page.count - 1 %}<span class="muted">…</span>{% endif %}
+    {% elif n == 1 or n == page.count or first <= n <= last %}{{ page_link(q, n, n, extra) }}
+    {% elif n == first - 1 or n == last + 1 %}<span class="muted">…</span>{% endif %}
   {% endfor %}</span>
   {% if page.number < page.count %}{{ page_link(q, page.number + 1, "Next ▶", extra) }}{% else %}<span class="disabled">Next ▶</span>{% endif %}
   <span class="muted">{{ page.total }} items</span>
@@ -334,9 +336,13 @@
 </form>
 {% endmacro %}
 
+{# A cast member's preview: what to read (delivery, a sample, the line) above, then Speak, an effect to try on the take,
+   the take and what it was rendered with. The effect redraws only the take, so the slider keeps its place and focus. #}
 {% macro preview_form(name, speaker, preview) %}
-{% call speak_box("preview-form-" ~ speaker|dom_id, "/story/" ~ name|urlencode ~ "/cast/" ~ speaker|urlencode ~ "/preview",
-                  preview.line, preview, "Line (typed text isn't normalized; write numbers as words)") %}
+{% set base = "/story/" ~ name|urlencode ~ "/cast/" ~ speaker|urlencode %}
+{% set take_id = "preview-take-" ~ speaker|dom_id %}
+<form class="preview-box" id="preview-form-{{ speaker|dom_id }}" hx-post="{{ base }}/preview" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+<div class="preview-inputs">
   {% if speaker == narrator %}
   <label>Line
     <select name="kind" hx-get="/story/{{ name|urlencode }}/cast/{{ speaker|urlencode }}/sample" hx-trigger="change" hx-include="next [name=delivery]" hx-target="closest form" hx-swap="outerHTML">
@@ -350,15 +356,26 @@
       {% for d in deliveries %}<option {{ 'selected' if d == preview.delivery }}>{{ d }}</option>{% endfor %}
     </select>
   </label>
-  {% set rehear = "/story/" ~ name|urlencode ~ "/cast/" ~ speaker|urlencode ~ "/preview/heard" %}
-  <input type="hidden" name="source" value="{{ preview.source or '' }}">
-  <span class="inline" title="Try a voice effect on this line; the take playing changes at once, with no new render">
-    {{ effect_picker(preview.effects|default([]), preview.effect|default(""), preview.strength|default(1),
-                     attrs='hx-post="' ~ rehear ~ '" hx-trigger="change" hx-include="closest form" hx-target="closest form" hx-swap="outerHTML"') }}</span>
-  <button type="button" hx-get="/story/{{ name|urlencode }}/cast/{{ speaker|urlencode }}/sample" hx-vals='{"pick": "random"}'
+  <button type="button" hx-get="{{ base }}/sample" hx-vals='{"pick": "random"}'
           hx-include="closest form" hx-target="closest form" hx-swap="outerHTML"
           title="A random chunk of theirs in this delivery, else any of theirs, else anyone's dialogue; needs the chunk pass">Sample from script</button>
-{% endcall %}
+  <label class="grow">Line <textarea name="line" rows="2" placeholder="Typed text isn't normalized; write numbers as words">{{ preview.line }}</textarea></label>
+</div>
+<div class="preview-output">
+  <button>{{ needs("chatterbox") }}Speak</button>
+  <input type="hidden" name="source" value="{{ preview.source or '' }}">
+  <span class="inline" title="Try a voice effect on this take; it changes at once, with no new render">
+    {{ effect_picker(preview.effects|default([]), preview.effect|default(""), preview.strength|default(1),
+                     attrs='hx-post="' ~ base ~ '/preview/heard" hx-trigger="change" hx-include="closest form" hx-target="#' ~ take_id ~ '" hx-select="#' ~ take_id ~ '" hx-select-oob="#' ~ take_id ~ '-note" hx-swap="outerHTML"') }}</span>
+  <span class="htmx-indicator badge rendering">speaking…</span>
+  <span class="preview-take" id="{{ take_id }}">
+    {% if preview.audio %}<audio controls src="{{ media_url(preview.audio) }}" {% if preview.source %}data-keep="{{ preview.source }}"{% endif %}></audio>{% endif %}
+  </span>
+</div>
+<div class="preview-note" id="{{ take_id }}-note">
+  {%- if preview.error or preview.note %}<span class="note {{ 'error' if preview.error }}">{{ preview.error or preview.note }}</span>{% endif -%}
+</div>
+</form>
 {% endmacro %}
 
 

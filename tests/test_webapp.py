@@ -1105,7 +1105,7 @@ def test_editing_a_cleaned_paragraph_reaches_segment_and_answers_its_question(cl
     card = http.post("/story/alpha/clean/0", data={"choice": "e", "text": '"Hi," she said.\n\n"Bye."'}).text
 
     assert 'id="clean-edit-0"' in form and "Hi, she said.</textarea>" in form
-    assert "Run segment" in card and "badge warn" not in card
+    assert "Saved." in card and "badge warn" not in card
     assert story.cleaned_text() == '"Hi," she said.\n\n"Bye."\n'
     assert story.open_questions("clean") == []
 
@@ -1227,7 +1227,7 @@ def test_changing_the_preview_delivery_keeps_the_typed_line(client):
 
     preview = http.get("/story/alpha/cast/Holmes/sample", params={"delivery": "amused", "line": "Hello  there, my friend."}).text
 
-    assert '<textarea name="line" rows="2">Hello there, my friend.</textarea>' in preview
+    assert '>Hello there, my friend.</textarea>' in preview
     assert '<option selected>amused</option>' in preview
 
 
@@ -1773,7 +1773,7 @@ def test_suggested_chapters_filter_the_script_by_their_segment_paragraphs(client
 
 
 # Catches the paragraph page showing the wrong segment paragraphs for an original one clean split in two, and showing
-# segments or script by stale numbers after a clean edit, before segment has run again.
+# a clean edit not reaching its segment straight away.
 def test_the_paragraph_page_shows_every_layer_of_one_original_paragraph(client):
     http, work = client
     story = Story(work / "alpha")
@@ -1791,7 +1791,7 @@ def test_the_paragraph_page_shows_every_layer_of_one_original_paragraph(client):
     assert 'id="script-2"' not in first and "Next ▶" in first
     assert id_problems(first) == ([], [], []) and reloads_on_click(first) == []
     assert saved.headers["HX-Trigger-After-Settle"] == "story-edited"
-    assert "segment out of date" in second and 'id="script-2"' not in second
+    assert "segment out of date" not in second and "Just me, Holmes." in second and "to attribute again" in second
     assert http.get("/story/alpha/paragraph/7").status_code == 404
 
 
@@ -1871,7 +1871,8 @@ def test_out_of_date_segments_chapter_chip_filters_and_a_kept_cast(client):
     story.save_cleaned(CleanedParagraph(paragraph=1, original="Just me.", cleaned=["Just me."]))
     story.write_cleaned_text()
     story.write_segments(segmented("Who is it?", "Just me."))
-    http.post("/story/alpha/clean/1", data={"choice": "e", "text": "Just me, Holmes."})
+    story.save_cleaned(CleanedParagraph(paragraph=1, original="Just me.", cleaned=["Just me, Holmes."]))
+    story.write_cleaned_text()
 
     segments = http.get("/story/alpha/segments?show=stale").text
     chapters = http.get("/story/alpha/chapters").text

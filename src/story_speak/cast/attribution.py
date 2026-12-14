@@ -76,10 +76,21 @@ def cast_schema(list_limits: dict | None = None, name_limits: dict | None = None
     )
 
 
-def narration_schema(span_ids: list[str]) -> dict:
+def narration_schema(paragraph: SegmentedParagraph, span_ids: list[str]) -> dict:
+    longest = max(len(s.text) for s in paragraph.spans if s.id in span_ids)
     span = strict_object({"id": {"type": "string", "enum": span_ids}, "action": {"type": "string", "enum": ACTIONS},
-                          "rewrite": {"type": "string", "maxLength": 300}})
+                          "rewrite": {"type": "string", "maxLength": longest + 100}})
     return strict_object({"spans": {"type": "array", "items": span, "maxItems": len(span_ids)}})
+
+
+MAX_TAG_WORDS = 8
+
+
+# Whether a drop or rewrite takes out more than a speech tag's worth of words ("he whispered softly to the old woman"),
+# which means the model cut narration worth hearing.
+def cuts_too_much(label: dict, text: str) -> bool:
+    kept = {"drop": "", "rewrite": label.get("rewrite", "")}.get(label["action"], text)
+    return len(text.split()) - len(kept.split()) > MAX_TAG_WORDS
 
 
 def _plain_words(text: str) -> str:

@@ -340,6 +340,15 @@ button.icon.span-edit:hover { opacity: 1; }
 .speak-box { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-top: 8px; }
 .speak-box textarea { width: 100%; min-width: 280px; }
 .speak-box audio { height: 34px; }
+.preview-box { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.preview-inputs, .preview-output { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.preview-output { align-items: center; }
+.preview-inputs textarea { width: 100%; min-width: 280px; }
+.preview-take { display: flex; gap: 10px; align-items: center; }
+.preview-note { margin-top: -4px; }
+.preview-note:empty { display: none; }
+.preview-take audio { height: 34px; }
+.strength output { display: inline-block; min-width: 3.5em; font-variant-numeric: tabular-nums; }
 .compare { margin-top: 8px; }
 .compare p { margin: 4px 0; }
 .compare-grid { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
