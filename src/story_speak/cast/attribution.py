@@ -127,7 +127,7 @@ def cast_prompt(excerpt: str, known: list[Character]) -> str:
     return f"{found}Excerpt:\n\n{excerpt}"
 
 
-# The first person of a joined name ("Hugh and the violin" -> "Hugh"); a name never holds two.
+# The first person of a joined name ("Holmes and the violin" -> "Holmes"); a name never holds two.
 def _first_person(name: str) -> str:
     return re.split(r"\s+(?:and|&)\s+", name.strip(), maxsplit=1, flags=re.IGNORECASE)[0]
 
