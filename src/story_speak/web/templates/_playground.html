@@ -1,0 +1,69 @@
+{% from "_macros.html" import note_line %}{% from "_icons.html" import needs %}
+<form id="playground" hx-post="/debug/playground" hx-target="this" hx-swap="outerHTML" hx-indicator="#playground-busy"
+      hx-disabled-elt="#playground button">
+  <section class="card">
+    <h3>Load a case from a story</h3>
+    <div class="row">
+      <label>Story <select name="story">{% for value, label in stories %}<option value="{{ value }}" {{ 'selected' if value == story }}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Segment paragraphs <input name="paragraphs" value="{{ paragraphs }}" placeholder="e.g. 21 or 18-22"></label>
+      <button name="step" value="load" title="Fill every box from the story: the original paragraphs, cleaned text, segments with your edits, script, cast and clean options">Load</button>
+    </div>
+  </section>
+  {% if error %}<p>{{ note_line(("error", error)) }}</p>{% endif %}
+  <span id="playground-busy" class="htmx-indicator muted">Running…</span>
+  {% if notes %}<ul class="muted">{% for note in notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
+
+  <section class="card">
+    <h3>Original</h3>
+    <textarea name="original" rows="6" class="code" placeholder="Paste one or more paragraphs as the story has them">{{ boxes.original }}</textarea>
+    <div class="row">
+      <label class="inline"><input type="checkbox" name="script_lines" value="true" {{ 'checked' if options.script_lines }}> Read script lines</label>
+      <label class="inline"><input type="checkbox" name="ignore_line_breaks" value="true" {{ 'checked' if options.ignore_line_breaks }}> Ignore line breaks</label>
+      <label class="inline"><input type="checkbox" name="copy_edit" value="true" {{ 'checked' if options.copy_edit }}> Copy-edit with the model</label>
+      <label class="inline"><input type="checkbox" name="tone_exclamations" value="true" {{ 'checked' if options.tone_exclamations }}> Tone down exclamations</label>
+      <button class="primary" name="step" value="clean" title="Ingests each paragraph; llama only copy-edits the ones the clean options send to it">{{ needs("llama") }}Clean ↓</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>Cleaned</h3>
+    <textarea name="cleaned" rows="6" class="code">{{ boxes.cleaned }}</textarea>
+    <button class="primary" name="step" value="segment">Segment ↓</button>
+  </section>
+
+  <section class="card">
+    <h3>Segments</h3>
+    <textarea name="segments" rows="10" class="code">{{ boxes.segments }}</textarea>
+    {% for row in segment_rows %}<p><span class="muted">¶{{ row.paragraph }}</span>
+      {% for span in row.spans %}<span class="span {{ span.kind }}" title="{{ span.id }}">{{ span.text }}</span> {% endfor %}</p>{% endfor %}
+    <label>Cast: one character per line, name then aliases ("Bethany, Beth"), or cast JSON
+      <textarea name="cast" rows="4" class="code">{{ boxes.cast }}</textarea></label>
+    <div class="row">
+      <button class="primary" name="step" value="attribute-rules" title="The rules alone, instantly: narration kept, lines no rule settles left unknown">Attribute, rules only ↓</button>
+      <button name="step" value="attribute-model" title="As the attribute pass does it: the model's labels, the rules, then the classifier. Needs llama">{{ needs("llama") }}Attribute with model ↓</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>Script</h3>
+    <textarea name="script" rows="10" class="code">{{ boxes.script }}</textarea>
+    {% for row in script_rows %}<div><span class="muted">¶{{ row.paragraph }}</span>
+      {% for span in row.spans %}<div class="line{{ ' review' if span.needs_review }}">
+        <b>{{ span.speaker }}</b> <span class="muted">{{ span.delivery }}{{ ', ' ~ span.action if span.action != 'keep' }}{{ ' ' ~ span.tags|join(' ') if span.tags }}{{ ' ' ~ span.end_tags|join(' ') if span.end_tags }}{{ ', needs review' if span.needs_review }}</span>
+        <span class="span {{ span.kind }}">{% if span.action == "drop" %}<del>{{ span.source }}</del>{% else %}{{ span.text }}{% endif %}</span></div>{% endfor %}</div>{% endfor %}
+    <div class="row">
+      <label>Engine <select name="engine">{% for e in engines %}<option {{ 'selected' if e == engine }}>{{ e }}</option>{% endfor %}</select></label>
+      <button class="primary" name="step" value="chunk" title="Normalizes and splits the script into the engine's chunks. The first run loads the normalizer, which takes a while">Chunk ↓</button>
+    </div>
+  </section>
+
+  {% if chunks is not none %}
+  <section class="card">
+    <h3>Chunks</h3>
+    <table class="data">
+      <tr><th>Id</th><th>Speaker</th><th>Delivery</th><th>Text</th></tr>
+      {% for c in chunks %}<tr><td>{{ c.id }}</td><td>{{ c.speaker }}</td><td>{{ c.delivery }}</td><td>{{ c.text }}</td></tr>{% endfor %}
+    </table>
+  </section>
+  {% endif %}
+</form>

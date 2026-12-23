@@ -3,9 +3,10 @@ from argparse import Namespace
 from story_speak import pipeline
 import pytest
 from story_speak.text.cleanup import TONE_EXCLAMATIONS_RULE
-from story_speak.core.schema import Answer, Cast, CleanOptions, Narrator, SegmentedParagraph, Span
+from story_speak.core.schema import Answer, AttributedParagraph, Cast, CleanOptions, Narrator, SegmentedParagraph, Span
 from story_speak.core.store import Story
-from story_speak.cast.reviews import edit_cleaned
+from story_speak.cast.reviews import SpanReview, edit_cleaned
+from story_speak.cast.script_edits import sound_line
 
 
 class FakeCleaner:
@@ -49,6 +50,30 @@ def test_one_paragraph_cleans_again_from_the_original_or_from_its_edited_text(tm
     assert (after_reclean.original, after_reclean.cleaned) == ("teh dog ran.", ["the dog ran far away from the yard."])
     assert story.cleaned()[1].cleaned == ["teh dog ran far away from teh big yard."] and story.open_questions() == []
     assert story.cleaned()[0].cleaned == ["the cat sat."]
+
+
+# Catches a new story's clean calling the model with copy-edit off, a script line sent to the model when copy-edit is
+# on, or a story from before the clean options losing its copy-edit.
+def test_new_stories_clean_without_a_model_and_script_lines_never_reach_it(tmp_path, monkeypatch):
+    from story_speak.core.store import import_story
+
+    cleaner = FakeCleaner()
+    calls = []
+    monkeypatch.setattr(pipeline, "client_from", lambda args: calls.append(1) or cleaner)
+    text = "teh cat sat.\n\nBeth: Hello there!\n\nTom: Hi.\n\nBeth: 'Bye,' she says.\n\nteh dog ran.\n"
+    story = import_story(tmp_path, "new", text)
+    story_file = tmp_path / "story.txt"
+    story_file.write_text(text)
+
+    clean(story_file, story.work)
+    plain, calls_without_copy_edit = [row.cleaned for row in story.cleaned()], len(calls)
+    story.write_clean_options(story.clean_options().model_copy(update={"copy_edit": True}))
+    clean(story_file, story.work, only="0-4")
+
+    assert plain == [["teh cat sat."], ['Beth: "Hello there!"'], ['Tom: "Hi."'], ['Beth: "Bye," she says.'], ["teh dog ran."]]
+    assert calls_without_copy_edit == 0
+    assert cleaner.cleaned == ["teh cat sat.", "teh dog ran."] and story.cleaned()[0].cleaned == ["the cat sat."]
+    assert Story(tmp_path / "older").clean_options().copy_edit
 
 
 # Catches a flagged rewrite being thrown away when the run keeps the original, which left the card comparing the
@@ -132,3 +157,42 @@ def test_attribute_redoes_only_the_paragraphs_asked_for(tmp_path, monkeypatch):
     assert saved == [0, 1, 2, 1, 2]
     with pytest.raises(SystemExit, match="Paragraph 7 is outside 0-2"):
         attribute(tmp_path, only="7")
+
+
+# Catches a re-run overwriting a speaker you chose by answering its question (answers weren't marked as yours, so only
+# Script tab edits survived), and a question that only took its default being kept as if you'd chosen it.
+def test_attributing_again_keeps_speakers_you_chose_by_answering_their_question(tmp_path, monkeypatch):
+    story = Story(tmp_path)
+    story.write_segments([SegmentedParagraph(paragraph=i, text='"Hello."', spans=[Span(id=f"p{i}s0", kind="dialogue", text="Hello.")])
+                          for i in range(2)])
+    story.write_cast(Cast.model_validate({"voice_library": "", "narrator": {}, "characters": [
+        {"name": "Alice", "description": ""}, {"name": "Bob", "description": ""}]}))
+    model = lambda client, classifier, paragraph, *rest: (AttributedParagraph.model_validate({"paragraph": paragraph.paragraph, "spans": [
+        {**s.model_dump(), "source": s.text, "speaker": "Bob", "delivery": "neutral", "tags": [], "action": "keep", "needs_review": False}
+        for s in paragraph.spans]}), {})
+    monkeypatch.setattr(pipeline, "attribute_paragraph", model)
+    monkeypatch.setattr(pipeline, "client_from", lambda args: None)
+    attribute(tmp_path)
+    for row, status in zip(story.attributed(), ["answered", "open"]):
+        question = SpanReview().question(row, row.spans[0].id, ["Bob", "Alice"], "")
+        story.save_attributed(SpanReview().resolve(row, question, Answer(choice="2")))
+        story.record_question(question, status, Answer(choice="2"))
+
+    attribute(tmp_path, only="0-1")
+
+    assert [(r.spans[0].speaker, r.spans[0].edited) for r in story.attributed()] == [("Alice", True), ("Bob", False)]
+
+
+# Catches attributing a paragraph again throwing away a line you edited by hand (here made Tom's groan), which lost
+# every fix made on the Script tab the next time the paragraph was attributed.
+def test_attributing_a_paragraph_again_keeps_its_hand_edits(tmp_path):
+    story = Story(tmp_path)
+    story.write_segments([SegmentedParagraph(paragraph=0, text="Tom groaned. He left.", spans=[
+        Span(id="p0s0", kind="narration", text="Tom groaned. He left.")])])
+    story.write_cast(Cast(voice_library="", narrator=Narrator()))
+    attribute(tmp_path)
+    story.save_attributed(sound_line(story.attributed()[0], "p0s0", "Tom", "[groan]"))
+
+    attribute(tmp_path, only="0")
+
+    assert [(s.speaker, s.tags, s.edited) for s in story.attributed()[0].spans] == [("Tom", ["[groan]"], True)]

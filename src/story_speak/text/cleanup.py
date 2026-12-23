@@ -2,6 +2,7 @@ import re
 from collections import Counter
 
 from story_speak.core.schema import CleanOptions
+from story_speak.text.script_lines import Paragraph
 from story_speak.text.segment import split_spans
 
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
@@ -10,6 +11,7 @@ _DOUBLE_QUOTED_RE = re.compile(r'("[^"]*")')
 _SINGLE_QUOTE_PAIR_RE = re.compile(r"(?<![^\s(:;,—-])['‘](?=\S)(.+?)(?<=[.,!?…-])['’](?=\s|$|[)\].,;:!?—-])")
 _BRACKETED_THOUGHT_RE = re.compile(r"<(?=\S)([^<>]+?)(?<=\S)>")
 _GARBLED_APOSTROPHE_RE = re.compile(r"(?<=[A-Za-z])\?(?=[A-Za-z])")
+_STRAIGHT_DOUBLE_QUOTES = str.maketrans(dict.fromkeys("“”„‟«»″＂〝〞", '"'))
 _LINE_END = ",.!?…—-"
 _AFTER_LINE = ")].,;:—-"
 LOST_QUOTES = "dialogue lost its quotes"
@@ -19,10 +21,10 @@ MAX_LENGTH_RATIO = 1.6
 CLEAN_SYSTEM = """You copy-edit fiction, often machine-translated, so it reads naturally when narrated aloud.
 Rewrite the current paragraph:
 - Fix grammar, tense and awkward phrasing. Keep the point of view, the tone, and every event, detail and name. Do not add, explain or summarize.
-- Keep numbers and measurements exactly as written ("1.5m", "10 years").
+- Keep numbers and measurements exactly as written ("1.5m", "10 years", "8'").
 - Put every line of spoken dialogue in straight double quotes ("..."), whatever the source uses: single quotes, dashes, guillemets, or no marks at all. Convert every single-quoted line, and never remove quotes from dialogue. Apostrophes stay apostrophes.
-- Write feet and inch marks as words ("6'7"" becomes "6 feet 7 inches") so they never collide with quotation marks.
-- Make everything speakable: letter-by-letter or stretched spellings become short stammers ("w.h.a.t" becomes "wh-what", "Nooooooo" becomes "Nooo"), texting shorthand becomes words ("u" becomes "you"), and words in capitals for emphasis become normal case.
+- Keep how the author marks the way words are said exactly as written: words in capitals, stretched spellings ("Nooooo"), stammers ("w-w-what") and italics marks (_word_, *word*).
+- Texting shorthand becomes words ("u" becomes "you").
 {extra_rules}- Return a list of paragraphs. Usually one; split only where a different character starts speaking.
 The previous paragraph is context only; do not repeat it."""
 
@@ -43,10 +45,21 @@ def clean_system(options: CleanOptions) -> str:
     return CLEAN_SYSTEM.format(extra_rules=TONE_EXCLAMATIONS_RULE if options.tone_exclamations else "")
 
 
-# Marks every line a character says or thinks with double quotes, so segment makes it dialogue: quotes that came
-# through as "?", <bracketed> thoughts, then 'single-quoted' lines.
+# A paragraph as ingest leaves it, with no model: a script line as its label and quoted speech, anything else with its
+# dialogue quoted.
+def ingest(paragraph: Paragraph) -> str:
+    return quote_dialogue(paragraph.line.quoted() if paragraph.line else paragraph.text)
+
+
+# Marks every line a character says or thinks with straight double quotes, so segment makes it dialogue: curly and
+# angled quotes straightened, quotes that came through as "?", <bracketed> thoughts, then 'single-quoted' lines.
 def quote_dialogue(text: str) -> str:
-    return convert_single_quotes(_BRACKETED_THOUGHT_RE.sub(r'"\1"', repair_question_mark_quotes(text)))
+    return convert_single_quotes(_BRACKETED_THOUGHT_RE.sub(r'"\1"', repair_question_mark_quotes(straight_quotes(text))))
+
+
+# Curly, low and angled double quotes (“ ” „ « ») as straight ones, whichever way they face.
+def straight_quotes(text: str) -> str:
+    return text.translate(_STRAIGHT_DOUBLE_QUOTES)
 
 
 # Curly quotes and apostrophes that came through as "?" when the story was saved without them: a "?" between letters is
@@ -97,6 +110,10 @@ def cleanup_problems(original: str, cleaned: list[str]) -> list[str]:
     before, after = len(original.split()), len(text.split())
     if not MIN_LENGTH_RATIO * before <= after <= MAX_LENGTH_RATIO * before:
         problems.append(f"length changed from {before} to {after} words")
+
+    added = [b for b in "[]{}" if text.count(b) > original.count(b)]
+    if added:
+        problems.append(f"brackets or braces added: {' '.join(added)}")
 
     if _SINGLE_QUOTED_DIALOGUE_RE.search(text):
         problems.append("dialogue still in single quotes")

@@ -1,3 +1,4 @@
+{% from "_icons.html" import needs %}
 {% macro note_line(note) %}{% if note %}<span class="note {{ note[0] }}">{{ note[1] }}</span>{% endif %}{% endmacro %}
 
 {% macro clock(seconds) %}{{ (seconds // 60)|int }}:{{ '%04.1f'|format(seconds % 60) }}{% endmacro %}
@@ -34,10 +35,10 @@
     {% elif pass_name == "cast" %}
     <label class="inline" title="strict caps aliases during generation, then drops long, one-off and affectionate ones">aliases <select name="cast_style"><option>loose</option><option>strict</option></select></label>
     {% endif %}
-    {% if can_run %}<button class="primary" title="Does only what's missing or out of date">Run {{ pass_name }}</button>{% endif %}
+    {% if can_run %}<button class="primary" title="Does only what's missing or out of date">{{ needs(pass_services.get(pass_name)) }}Run {{ pass_name }}</button>{% endif %}
     {% if pass_name in fresh_passes %}
     <button type="button" class="danger" hx-post="/story/{{ name|urlencode }}/run/{{ pass_name }}" hx-include="closest form"
-            hx-vals='{"fresh": "1"}' hx-confirm="{{ start_over[pass_name] }}">Start {{ pass_name }} over</button>
+            hx-vals='{"fresh": "1"}' hx-confirm="{{ start_over[pass_name] }}">{{ needs(pass_services.get(pass_name)) }}Start {{ pass_name }} over</button>
     {% endif %}
   </form>
   <span class="note-slot">{{ extra }}</span>
@@ -52,16 +53,18 @@
 {% endmacro %}
 
 
-{# Prev, a link to each nearby page (always the first and last, … for the gaps), Next. where tells the top and bottom
+{# Prev, links to the 9 pages around the current one (always the first and last, … for the gaps), Next. where tells the top and bottom
    pagers apart. #}
 {% macro pager(page, q, extra={}, where="top") %}
 {% if page.count > 1 %}
 <div class="pager" data-where="{{ where }}">
   {% if page.number > 1 %}{{ page_link(q, page.number - 1, "◀ Prev", extra) }}{% else %}<span class="disabled">◀ Prev</span>{% endif %}
+  {% set first = [2, [page.number - 4, page.count - 9]|min]|max %}
+  {% set last = [page.count - 1, first + 8]|min %}
   <span class="pages">{% for n in range(1, page.count + 1) %}
     {% if n == page.number %}<b class="current" aria-current="page">{{ n }}</b>
-    {% elif n == 1 or n == page.count or (n - page.number)|abs <= 2 %}{{ page_link(q, n, n, extra) }}
-    {% elif n == 2 or n == page.count - 1 %}<span class="muted">…</span>{% endif %}
+    {% elif n == 1 or n == page.count or first <= n <= last %}{{ page_link(q, n, n, extra) }}
+    {% elif n == first - 1 or n == last + 1 %}<span class="muted">…</span>{% endif %}
   {% endfor %}</span>
   {% if page.number < page.count %}{{ page_link(q, page.number + 1, "Next ▶", extra) }}{% else %}<span class="disabled">Next ▶</span>{% endif %}
   <span class="muted">{{ page.total }} items</span>
@@ -71,9 +74,11 @@
 
 
 {# A tab's own search; it swaps only #page-list, and keeps the tab's other filters (extra) across a search. #}
-{% macro search_box(name, tab, q, placeholder, extra={}, chapters=[]) %}
+{# speakers, as (value, label), adds a pick of speakers whose lines narrow the list; extra.speaker holds the picked. #}
+{% macro search_box(name, tab, q, placeholder, extra={}, chapters=[], speakers=[]) %}
 {% set url = "/story/" ~ name|urlencode ~ "/" ~ tab %}
 {% set picks_chapter = chapters|length > 1 %}
+{% set picked = extra.speaker or [] %}
 <form class="search" id="search-{{ tab }}" method="get" action="{{ url }}" hx-get="{{ url }}" hx-target="#page-list"
       hx-select="#page-list" hx-swap="outerHTML" hx-push-url="true">
   <input type="search" name="q" value="{{ q }}" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}">
@@ -81,16 +86,28 @@
     <option value="">all chapters</option>
     {% for c in chapters %}<option value="{{ c.number }}" {{ 'selected' if extra.chapter == c.number|string }}>{{ c.title }}</option>{% endfor %}
   </select>{% endif %}
-  {% for key, value in extra.items() if value and not (picks_chapter and key == "chapter") %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-  {% if q %}<a href="{{ url }}{{ '?' ~ extra|qs if extra|qs }}">clear</a>{% endif %}
+  {% if speakers %}<details class="menu speaker-pick" id="speaker-pick-{{ tab }}">
+    <summary title="Only paragraphs with a line one of these speakers says">{{ speakers|selectattr(0, "in", picked)|map(attribute=1)|join(", ") if picked else "all speakers" }} ▾</summary>
+    <div class="menu-panel">
+      {% for value, label in speakers %}<label class="inline"><input type="checkbox" name="speaker" value="{{ value }}" {{ 'checked' if value in picked }}
+        onchange="pickSpeakers(this)"> {{ label }}</label>{% endfor %}
+      {% set rest = dict(extra, q=q, speaker=[])|qs %}
+      {% if picked %}<a href="{{ url }}{{ '?' ~ rest if rest }}">all speakers</a>{% endif %}
+    </div>
+  </details>{% endif %}
+  {% for key, value in extra.items() if value and not (picks_chapter and key == "chapter") and not (speakers and key == "speaker") %}
+    {% for each in (value if value is not string and value is iterable else [value]) %}<input type="hidden" name="{{ key }}" value="{{ each }}">{% endfor %}
+  {% endfor %}
+  {% set cleared = dict(extra, speaker=[])|qs %}
+  {% if q or picked %}<a href="{{ url }}{{ '?' ~ cleared if cleared }}">clear</a>{% endif %}
 </form>
 {% endmacro %}
 
 
 {# A count chip that narrows a tab's list to what needs doing (?show=value), keeping the search and chapter; click it
    again to show everything. A page load, not a partial swap, so the chip and the search box's filter stay in step. #}
-{% macro show_chip(value, label, count, show, q, chapter, title, attention=true) %}
-{% set href = "?" ~ {'q': q, 'show': '' if show == value else value, 'chapter': chapter}|qs %}
+{% macro show_chip(value, label, count, show, q, chapter, title, attention=true, extra={}) %}
+{% set href = "?" ~ dict(extra, q=q, show='' if show == value else value, chapter=chapter)|qs %}
 <a class="chip{{ ' active' if show == value }}{{ ' attention' if attention and count and show != value }}" href="{{ href }}" title="{{ title }}"><b>{{ label }}</b> {{ count }}</a>
 {% endmacro %}
 
@@ -109,6 +126,25 @@
 
 {# Links to one paragraph on the other text tabs: paragraph is its number on Segments, Script and Chunks, clean its
    number on the Clean tab (clean can split a paragraph, so the two drift apart). #}
+{# A ⚑ link opening this paragraph in the playground, in a new tab, with every box loaded from the story. #}
+{% macro playground_link(name, query) %}<a class="button icon" href="/debug/playground?{{ dict(story=name, **query)|qs }}" target="_blank"
+  title="Open in the playground: every step's box loaded from this paragraph, to run again and edit">⚑</a>{% endmacro %}
+
+{# A {} button opening the paragraph's records as stored now, fetched from url on each open, in a modal. #}
+{# A button (label, class) opening the records url returns in a modal, with a link to open (href) when given. #}
+{% macro raw_view(id, title, url, label="{}", class="icon", open_href="", open_label="") %}
+<button type="button" class="{{ class }}" hx-get="{{ url }}" hx-target="#{{ id }}-records" hx-swap="innerHTML"
+        hx-on::after-request="if (event.detail.successful) { const d = document.getElementById('{{ id }}'); d.showModal(); d.querySelector('.found')?.scrollIntoView({block: 'center'}); }" title="{{ title }}">{{ label }}</button>
+<dialog class="log-dialog records-dialog" id="{{ id }}">
+  <div class="records" id="{{ id }}-records"></div>
+  <div class="row">
+    <button type="button" onclick="copyLog(this)" title="Copies the JSON shown here, every record one after another">Copy to clipboard</button>
+    {% if open_href %}<a class="button" href="{{ open_href }}">{{ open_label }}</a>{% endif %}
+    <button type="button" onclick="this.closest('dialog').close()">Close</button>
+  </div>
+</dialog>
+{% endmacro %}
+
 {% macro jump_links(name, here, paragraph, clean, shown_elsewhere=()) %}
 <span class="jumps">{% for t in ["clean", "segments", "script", "chunks"] if t != here and t not in shown_elsewhere %}{% set n = clean if t == "clean" else paragraph %}
   {% if n is not none %}<a href="/story/{{ name|urlencode }}/{{ t }}?at={{ n }}" title="This paragraph on the {{ t|capitalize }} tab">{{ t }}</a>{% endif %}{% endfor %}
@@ -171,6 +207,8 @@
 {% macro line(name, span, speakers, note=none, effect=none, changes=[], choices=[], narrator_name=none, effects=[], overlay=none,
               gliding=none, unended=[]) %}
 <div class="line{{ ' review' if span.needs_review }}" id="line-{{ span.id }}">
+  {% set sound_only = span.kind == "narration" and not span.text and span.tags %}
+  {% set sound_line_url = "/story/" ~ name|urlencode ~ "/script/" ~ span.id ~ "/sound-line" %}
   <form class="who" id="line-edit-{{ span.id }}" hx-post="/story/{{ name|urlencode }}/script/{{ span.id }}" hx-trigger="change"
         hx-target="#line-{{ span.id }}" hx-swap="outerHTML">
     <input type="checkbox" name="skip" value="1" title="Skip this line" {{ 'checked' if span.action == "drop" }}>
@@ -179,6 +217,10 @@
       <select name="speaker" title="Who says this line" style="color: {{ speaker_color(span.speaker, speakers) }}">
         {% for s in speakers + ([unknown] if unknown not in speakers else []) %}<option value="{{ s }}"{{ ' selected' if s == span.speaker }}>{{ speaker_label(s, narrator_name) }}</option>{% endfor %}
       </select>
+      {% elif sound_only %}
+      <select name="speaker" title="Whose sound this is: narration heard as their sound, in their voice, instead of read" style="color: {{ speaker_color(span.speaker, speakers) }}">
+        {% for s in speakers + ([unknown] if unknown not in speakers else []) %}<option value="{{ s }}"{{ ' selected' if s == span.speaker }}>{{ speaker_label(s, narrator_name) }}</option>{% endfor %}
+      </select><span class="narrating">· sound</span>
       {% else %}<input type="hidden" name="speaker" value="{{ narrator }}"><span class="narrating" title="Narration is always read by the narrator">{{ narrator }}</span>{% endif %}
       <select name="delivery" title="How it's said">
         {% for d in deliveries %}<option {{ 'selected' if d == span.delivery }}>{{ d }}</option>{% endfor %}
@@ -215,19 +257,29 @@
         <span class="muted">none goes back to the voice as rendered; the narrator's change only reaches lines they speak, not narration</span>
       </form>
     </details>
-    {% if span.kind == "dialogue" %}
-    <details class="line-tool"><summary title="Lay an effect over this line alone, on top of the speaker's voice effect: a cave's echo, an inner voice">+ overlay</summary>
+    {% if span.action != "drop" %}
+    <details class="line-tool"><summary title="Lay an effect over this line alone, on top of the voice's effect: a cave's echo, an inner voice, the narrator's thoughts">+ overlay</summary>
       <form id="overlay-set-{{ span.id }}" hx-post="{{ overlay_url }}" hx-target="#effect-note-{{ span.id }}">
         {{ effect_picker(effects, overlay.effect.name if overlay else "", overlay.strength|round(3) if overlay else 1) }}
         <button class="small">Set</button>
-        <span class="muted">after {{ speaker_label(span.speaker, narrator_name) }}'s voice effect here; this line only</span>
+        <span class="muted">{{ "on the narration here; it covers this line's whole chunk" if span.kind == "narration" else "after " ~ speaker_label(span.speaker, narrator_name) ~ "'s voice effect here; this line only" }}</span>
       </form>
     </details>
+    {% endif %}
+    {% if span.kind == "dialogue" %}
     <details class="line-tool"><summary title="Add a sound before or after the line">+ sound</summary>
       <form id="sound-add-{{ span.id }}" hx-post="{{ sound_url }}" hx-target="#line-{{ span.id }}" hx-swap="outerHTML">
         <select name="side" title="Where the sound goes"><option>before</option><option>after</option></select>
         <select name="tag" title="The sound">{% for t in event_tags %}<option>{{ t }}</option>{% endfor %}</select>
         <button class="small">Add</button>
+      </form>
+    </details>
+    {% elif not sound_only and span.action != "drop" %}
+    <details class="line-tool"><summary title="Hear this narration as a character's sound in their voice instead of reading it (&quot;Tom groaned.&quot; as a groan)">♪ sound only</summary>
+      <form id="sound-line-{{ span.id }}" hx-post="{{ sound_line_url }}" hx-target="#line-{{ span.id }}" hx-swap="outerHTML">
+        <select name="speaker" title="Whose sound">{% for s in speakers %}<option value="{{ s }}">{{ speaker_label(s, narrator_name) }}</option>{% endfor %}</select>
+        <select name="tag" title="The sound">{% for t in event_tags %}<option>{{ t }}</option>{% endfor %}</select>
+        <button class="small">Set</button>
       </form>
     </details>{% endif %}
     </div>
@@ -245,15 +297,21 @@
     {% if span.needs_review %}<span class="badge warn">needs review</span>{% endif %}
     {% if span.edited %}<span class="badge">edited</span>{% endif %}
     {% if span.action == "drop" %}<del>{{ span.source }}</del>
-    {% else %}{% for t in span.tags[:1] %}{{ sound_chip(sound_url, span.id, "before", t) }} {% endfor %}{{ "“" if span.kind == "dialogue" }}{{ span.text }}{{ "”" if span.kind == "dialogue" }}{% for t in span.end_tags[:1] %} {{ sound_chip(sound_url, span.id, "after", t) }}{% endfor %}
+    {% else %}{% for t in span.tags[:1] %}{{ sound_chip(sound_line_url if sound_only else sound_url, span.id, "before", t) }} {% endfor %}{{ "“" if span.kind == "dialogue" }}{{ span.text }}{{ "”" if span.kind == "dialogue" }}{% for t in span.end_tags[:1] %} {{ sound_chip(sound_url, span.id, "after", t) }}{% endfor %}
       {% if span.action == "rewrite" %}<div class="was">was: {{ span.source }}</div>{% endif %}
     {% endif %}
     {% if span.suggested is not none %}{% set suggestion_url = "/story/" ~ name|urlencode ~ "/script/" ~ span.id ~ "/suggestion" %}
-    <div class="suggestion">Suggested: {% if span.suggested %}“{{ span.suggested }}”{% else %}skip this line{% endif %}
+    <div class="suggestion">Suggested: {% if span.suggested %}<span class="diff">{% for kind, text in inline_diff(span.text, span.suggested) %}{% if kind == "removed" %}<del>{{ text }}</del>{% elif kind == "added" %}<ins>{{ text }}</ins>{% else %}{{ text }}{% endif %} {% endfor %}</span>{% else %}skip this line{% endif %}
       <button class="small primary" hx-post="{{ suggestion_url }}" hx-vals='{"take": "1"}' hx-target="#line-{{ span.id }}" hx-swap="outerHTML"
               title="{{ 'Read the suggested text instead' if span.suggested else 'Skip this line' }}">Use it</button>
       <button class="small" hx-post="{{ suggestion_url }}" hx-target="#line-{{ span.id }}" hx-swap="outerHTML"
               title="Keep the line as the story has it">Keep the original</button></div>
+    {% elif sound_only and span.speaker == unknown %}
+    <div class="suggestion">No one in the cast matched who makes this sound: pick them above, or turn it back into narration with the sound's ×.</div>
+    {% elif span.kind == "narration" and span.needs_review %}
+    <div class="suggestion">Flagged for review: the model gave no clear call on this line.
+      <button class="small primary" hx-post="/story/{{ name|urlencode }}/script/{{ span.id }}/speaker" hx-vals='{{ {"speaker": span.speaker}|tojson }}'
+              hx-target="#line-{{ span.id }}" hx-swap="outerHTML" title="Keep this line as it is now and clear its flag">✓ Fine as is</button></div>
     {% endif %}
     {{ note_line(note) }}
   </div>
@@ -269,18 +327,22 @@
 <form class="speak-box" id="{{ form_id }}" hx-post="{{ url }}" hx-target="{{ target }}" hx-swap="{{ swap }}" hx-disabled-elt="find button">
   {% if caller is defined %}{{ caller() }}{% endif %}
   <label class="grow">{{ label }} <textarea name="line" rows="2">{{ line }}</textarea></label>
-  <button>Speak</button>
+  <button>{{ needs("chatterbox") }}Speak</button>
   {% if also %}<button type="button" hx-post="{{ also.url }}" hx-target="{{ also.target }}" hx-swap="morph:outerHTML" hx-disabled-elt="this"
-                       hx-indicator="{{ also.indicator }}" title="{{ also.title }}">{{ also.label }}</button>{% endif %}
+                       hx-indicator="{{ also.indicator }}" title="{{ also.title }}">{{ needs(also.service) }}{{ also.label }}</button>{% endif %}
   <span class="htmx-indicator badge rendering">speaking…</span>
   {% if result.audio %}<audio controls src="{{ media_url(result.audio) }}" {% if result.source %}data-keep="{{ result.source }}"{% endif %}></audio>{% endif %}
   {% if result.error or result.note %}<span class="note {{ 'error' if result.error }}">{{ result.error or result.note }}</span>{% endif %}
 </form>
 {% endmacro %}
 
+{# A cast member's preview: what to read (delivery, a sample, the line) above, then Speak, an effect to try on the take,
+   the take and what it was rendered with. The effect redraws only the take, so the slider keeps its place and focus. #}
 {% macro preview_form(name, speaker, preview) %}
-{% call speak_box("preview-form-" ~ speaker|dom_id, "/story/" ~ name|urlencode ~ "/cast/" ~ speaker|urlencode ~ "/preview",
-                  preview.line, preview, "Line (typed text isn't normalized; write numbers as words)") %}
+{% set base = "/story/" ~ name|urlencode ~ "/cast/" ~ speaker|urlencode %}
+{% set take_id = "preview-take-" ~ speaker|dom_id %}
+<form class="preview-box" id="preview-form-{{ speaker|dom_id }}" hx-post="{{ base }}/preview" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+<div class="preview-inputs">
   {% if speaker == narrator %}
   <label>Line
     <select name="kind" hx-get="/story/{{ name|urlencode }}/cast/{{ speaker|urlencode }}/sample" hx-trigger="change" hx-include="next [name=delivery]" hx-target="closest form" hx-swap="outerHTML">
@@ -294,15 +356,26 @@
       {% for d in deliveries %}<option {{ 'selected' if d == preview.delivery }}>{{ d }}</option>{% endfor %}
     </select>
   </label>
-  {% set rehear = "/story/" ~ name|urlencode ~ "/cast/" ~ speaker|urlencode ~ "/preview/heard" %}
-  <input type="hidden" name="source" value="{{ preview.source or '' }}">
-  <span class="inline" title="Try a voice effect on this line; the take playing changes at once, with no new render">
-    {{ effect_picker(preview.effects|default([]), preview.effect|default(""), preview.strength|default(1),
-                     attrs='hx-post="' ~ rehear ~ '" hx-trigger="change" hx-include="closest form" hx-target="closest form" hx-swap="outerHTML"') }}</span>
-  <button type="button" hx-get="/story/{{ name|urlencode }}/cast/{{ speaker|urlencode }}/sample" hx-vals='{"pick": "random"}'
+  <button type="button" hx-get="{{ base }}/sample" hx-vals='{"pick": "random"}'
           hx-include="closest form" hx-target="closest form" hx-swap="outerHTML"
           title="A random chunk of theirs in this delivery, else any of theirs, else anyone's dialogue; needs the chunk pass">Sample from script</button>
-{% endcall %}
+  <label class="grow">Line <textarea name="line" rows="2" placeholder="Typed text isn't normalized; write numbers as words">{{ preview.line }}</textarea></label>
+</div>
+<div class="preview-output">
+  <button>{{ needs("chatterbox") }}Speak</button>
+  <input type="hidden" name="source" value="{{ preview.source or '' }}">
+  <span class="inline" title="Try a voice effect on this take; it changes at once, with no new render">
+    {{ effect_picker(preview.effects|default([]), preview.effect|default(""), preview.strength|default(1),
+                     attrs='hx-post="' ~ base ~ '/preview/heard" hx-trigger="change" hx-include="closest form" hx-target="#' ~ take_id ~ '" hx-select="#' ~ take_id ~ '" hx-select-oob="#' ~ take_id ~ '-note" hx-swap="outerHTML"') }}</span>
+  <span class="htmx-indicator badge rendering">speaking…</span>
+  <span class="preview-take" id="{{ take_id }}">
+    {% if preview.audio %}<audio controls src="{{ media_url(preview.audio) }}" {% if preview.source %}data-keep="{{ preview.source }}"{% endif %}></audio>{% endif %}
+  </span>
+</div>
+<div class="preview-note" id="{{ take_id }}-note">
+  {%- if preview.error or preview.note %}<span class="note {{ 'error' if preview.error }}">{{ preview.error or preview.note }}</span>{% endif -%}
+</div>
+</form>
 {% endmacro %}
 
 
@@ -333,7 +406,7 @@
          data-name="{{ card.name }}" data-cast="{{ card.position }}" data-lines="{{ card.lines }}" data-first="{{ card.first if card.first is not none }}"{{ ' data-pinned' if card.narrator }}>
   <form id="speaker-{{ card.name|dom_id }}" hx-post="/story/{{ name|urlencode }}/cast/{{ card.name|urlencode }}" hx-target="closest section" hx-swap="outerHTML"
         hx-trigger="submit, change from:find select[name$=voice]">
-    {% set base_effect %}<span class="inline" title="The voice effect {{ 'their spoken lines start' if card.narrator else 'they start' }} with. A ♪ change on the Script tab replaces it from that line on; it doesn't add to it.">Base effect
+    {% set base_effect %}<span class="inline" title="{{ 'The effect the narrator\'s own quoted lines start with. A ♪ change on the Script tab replaces it from that line on; narration keeps its own effect.' if card.narrator else 'The voice effect they start with. A ♪ change on the Script tab replaces it from that line on; it doesn\'t add to it.' }}">{{ 'Speaking effect' if card.narrator else 'Base effect' }}
       {{ effect_picker(card.effects, card.base_effect, card.base_strength, prefix="base_") }}</span>{% endset %}
     <div class="row compact">
       <button type="button" class="icon collapse-toggle" onclick="toggleCollapsed(this.closest('[data-collapse]'))"
@@ -355,25 +428,34 @@
         <label>{{ 'Narration voice' if card.narrator else 'Voice' }} <select name="voice" id="voice-{{ card.name|dom_id }}">{{ voice_options(card.voices, card.voice, card.profiles, card.voice_users) }}</select>
           <span class="expanded-only">{{ voice_profile_line(card.profiles.get(card.voice)) }}</span></label>
         <span class="subtext collapsed-only"><span class="muted" title="Lines {{ card.name }} has in the main story's script, skipped lines left out">{{ card.lines }} line{{ 's' if card.lines != 1 }}</span>
-          {%- if card.base_effect and card.base_strength %} <span class="badge" title="{{ card.name }}'s base effect{{ ', on the lines they speak' if card.narrator }}">♪ {{ effect_text(card.base_effect, card.base_strength) }}</span>{% endif %}</span>
+          {%- if card.narration_effect and card.narration_strength %} <span class="badge" title="The narration effect">♪ {{ effect_text(card.narration_effect, card.narration_strength) }} · narration</span>{% endif %}
+          {%- if card.base_effect and card.base_strength %} <span class="badge" title="{{ card.name }}'s {{ 'speaking effect, on the lines they speak' if card.narrator else 'base effect' }}">♪ {{ effect_text(card.base_effect, card.base_strength) }}{{ ' · speaking' if card.narrator }}</span>{% endif %}</span>
       </span>
       {% if not card.narrator %}<span id="color-note-{{ card.name|dom_id }}"></span>{% endif %}
       {{ note_line(note) }}
     </div>
     <div class="row expanded-only">
       <label>{{ 'Who the narrator is' if card.narrator else 'Also called' }} <input name="names" value="{{ card.names }}"></label>
+      <label title="{{ 'Lets “he said” or “she said” in narration mean the narrator, for a story that sometimes refers to them in the third person. Left unset, a pronoun tag never means the narrator' if card.narrator else 'Lets “she said” and “he said” rule out who they can\'t mean when attributing. Left unset, ' ~ card.name ~ ' is never ruled in or out' }}">Pronouns
+        <select name="pronouns">{% for p in pronoun_choices %}<option value="{{ p }}"{{ ' selected' if p == card.pronouns }}>{{ p or "not set" }}</option>{% endfor %}</select></label>
       <label class="grow">Description <input name="description" value="{{ card.description }}"
         {% if card.narrator %}placeholder="Who the narrator is as a character, for a first-person story"{% endif %}></label>
       {% if card.describing %}<span class="badge rendering">describing…</span>
       {% else %}<button type="button" class="small" hx-post="/story/{{ name|urlencode }}/cast/{{ card.name|urlencode }}/describe"
               hx-target="#cast-list" hx-swap="innerHTML"
               {% if card.description %}hx-confirm="Replace {{ card.name }}'s description with one llama writes from the story?"{% endif %}
-              title="Llama writes the description from the chapter summaries, their lines and the paragraphs they're in; llama has to be running">✦ Describe</button>{% endif %}
-      {% if card.found_in is not none %}<a class="muted" href="/story/{{ name|urlencode }}/paragraph/{{ card.found_in }}"
-         title="The cleaned paragraph the cast pass found {{ card.name }} speaking in">found in ¶ {{ card.found_in }}</a>{% endif %}
+              title="Llama writes the description from the chapter summaries, their lines and the paragraphs they're in; llama has to be running">{{ needs("llama") }}✦ Describe</button>{% endif %}
+      {% if card.found_in is not none %}{{ raw_view("found-" ~ card.name|dom_id,
+           "Where the cast pass found " ~ card.name ~ ": the cleaned text it read, with their names and the line it quoted marked",
+           "/story/" ~ name|urlencode ~ "/cast/" ~ card.name|urlencode ~ "/found", "found in ¶ " ~ card.found_in, "link-button muted",
+           "/story/" ~ name|urlencode ~ "/paragraph/" ~ card.found_in, "Open paragraph " ~ card.found_in) }}{% endif %}
     </div>
     {% if not card.narrator %}<div class="row voice-row expanded-only">{{ base_effect }}</div>{% endif %}
     {% if card.narrator %}
+    <div class="row voice-row expanded-only">
+      <span class="inline" title="The effect narration is heard through, in the narration voice above. The narrator's ♪ changes on the Script tab don't reach narration.">Narration effect
+        {{ effect_picker(card.effects, card.narration_effect, card.narration_strength, prefix="narration_") }}</span>
+    </div>
     <div class="row voice-row expanded-only">
       <label title="The voice for the narrator's own quoted lines">Speaking voice <select name="dialogue_voice" id="dialogue-voice-{{ card.name|dom_id }}">
         {{ voice_options([same_voice] + card.voices[1:], card.dialogue_voice, card.profiles, card.voice_users) }}
@@ -398,11 +480,12 @@
     </div>
   </form>
   {% set fx = card.clip_effect %}
-  {% set through %}{% if fx %} <span class="badge" title="Played through the base effect as saved; Save after changing it to hear the new one{{ '. A narrator\'s base effect only reaches the lines they speak, not narration' if card.narrator }}">through {{ effect_text(fx.name, fx.strength) }}{{ ' · spoken lines' if card.narrator }}</span>{% endif %}{% endset %}
-  {% set clips_fx = fx if not card.narrator or card.dialogue_voice == same_voice else none %}
+  {% set clips_fx = card.narration_clip_effect if card.narrator else fx %}
+  {% set through %}{% if fx %} <span class="badge" title="Played through the {{ 'speaking' if card.narrator else 'base' }} effect as saved; Save after changing it to hear the new one">through {{ effect_text(fx.name, fx.strength) }}</span>{% endif %}{% endset %}
+  {% set clips_through %}{% if clips_fx %} <span class="badge" title="Played through the {{ 'narration' if card.narrator else 'base' }} effect as saved; Save after changing it to hear the new one">through {{ effect_text(clips_fx.name, clips_fx.strength) }}</span>{% endif %}{% endset %}
   <div class="row top expanded-only">
     <div>
-      <div class="head">Clips{{ through if clips_fx }}</div>
+      <div class="head">Clips{{ clips_through }}</div>
       {% for clip in card.clips %}<div class="clip"><span class="badge">{{ clip.stem }}</span>{{ clip_audio(name, clip, clips_fx) }}</div>
       {% else %}<span class="badge{{ ' warn' if card.folder }}">{{ 'no clips' if card.folder else 'built-in voice' }}</span>{% endfor %}
     </div>

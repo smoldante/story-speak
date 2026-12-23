@@ -39,14 +39,55 @@ def _span_of(row: AttributedParagraph, span_id: str) -> AttributedSpan:
     return span
 
 
+# Narration heard as a character's sound in their voice ("Tom groaned." as [groan]) instead of read.
+def is_sound_line(span: AttributedSpan) -> bool:
+    return span.kind == "narration" and not span.text and bool(span.tags)
+
+
+# Makes a narration line one character's sound, heard in their voice instead of read; no tag reads it as narration again.
+def sound_line(row: AttributedParagraph, span_id: str, speaker: str, tag: str) -> AttributedParagraph:
+    if tag and tag not in EVENT_TAGS:
+        raise ValueError(f"Sound must be one of {', '.join(EVENT_TAGS)}, or none to read the line again.")
+    row = row.model_copy(deep=True)
+    span = _span_of(row, span_id)
+    if span.kind != "narration":
+        raise ValueError("Only narration becomes a sound line. Give a dialogue line a sound with its ♪ before or after.")
+    speaker = speaker or (span.speaker if is_sound_line(span) else "")
+    if tag and not speaker:
+        raise ValueError("Pick whose sound it is.")
+    if tag:
+        span.speaker, span.text, span.tags, span.action = speaker, "", [cast(EventTag, tag)], "rewrite"
+    else:
+        span.speaker, span.text, span.tags, span.action = NARRATOR, span.source, [], "keep"
+    span.end_tags, span.needs_review, span.edited, span.suggested = [], False, True, None
+    return row
+
+
+# Marks a line whose speaker question you answered as a hand edit, while it still has the speaker you chose.
+def answers_as_edits(row: AttributedParagraph, chosen: dict[str, str]) -> AttributedParagraph:
+    spans = [s.model_copy(update={"edited": True}) if not s.edited and chosen.get(s.id) == s.speaker else s for s in row.spans]
+    return row.model_copy(update={"spans": spans}) if spans != row.spans else row
+
+
+# Keeps the lines you edited by hand when a paragraph is attributed again, while segment still splits them the same.
+def keep_hand_edits(new: AttributedParagraph, old: AttributedParagraph | None) -> AttributedParagraph:
+    if old is None:
+        return new
+    edited = {s.id: s for s in old.spans if s.edited}
+    kept = [edited[s.id] if s.id in edited and (edited[s.id].kind, edited[s.id].source) == (s.kind, s.source) else s
+            for s in new.spans]
+    return new.model_copy(update={"spans": kept})
+
+
 # A hand edit to one script line: its speaker and delivery, or skipping it; the line is then settled and needs no review.
 def edit_span(row: AttributedParagraph, span_id: str, speaker: str, delivery: str, skip: bool) -> AttributedParagraph:
     if delivery not in DELIVERIES:
         raise ValueError(f"Delivery must be one of {', '.join(DELIVERIES)}.")
     row = row.model_copy(deep=True)
     span = _span_of(row, span_id)
-    if span.kind == "narration" and speaker != NARRATOR:
-        raise ValueError("Narration is always read by the narrator. Change the speaker of a dialogue line instead.")
+    if span.kind == "narration" and speaker != NARRATOR and not is_sound_line(span):
+        raise ValueError("Narration is read by the narrator. Change the speaker of a dialogue line, or make this line "
+                         "a character's sound with ♪ sound only.")
     if skip:
         span.action = "drop"
     else:

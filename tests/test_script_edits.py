@@ -2,7 +2,7 @@ import pytest
 
 from story_speak.cast.reviews import SpanReview, answer_question
 from story_speak.core.schema import AttributedParagraph, SegmentedParagraph, Span
-from story_speak.cast.script_edits import edit_span, not_speech, resplit
+from story_speak.cast.script_edits import edit_span, keep_hand_edits, not_speech, resplit, set_speaker, sound_line
 from story_speak.core.store import Story
 
 
@@ -31,6 +31,25 @@ def test_editing_a_line_changes_speaker_or_skips_it_and_marks_it_settled():
         edit_span(ROW, "p7s1", speaker="Holmes", delivery="neutral", skip=False)
     with pytest.raises(ValueError, match="Delivery"):
         edit_span(ROW, "p7s0", speaker="Holmes", delivery="furious", skip=False)
+
+
+# Catches a narration line that can't be made a character's sound by hand, a sound line whose speaker can't be changed,
+# one that can't be read as narration again, or attributing a paragraph again throwing away the lines you edited.
+def test_narration_becomes_a_sound_line_by_hand_and_hand_edits_survive_attributing_again():
+    groan = sound_line(ROW, "p7s1", "Tom", "[groan]")
+    beth = set_speaker(groan, "p7s1", "Beth")
+    read = sound_line(beth, "p7s1", "", "")
+    fresh = ROW.model_copy(update={"spans": [s.model_copy(update={"speaker": "Watson"}) for s in ROW.spans]})
+    moved = fresh.model_copy(update={"spans": [fresh.spans[0], fresh.spans[1].model_copy(update={"source": "He left."})]})
+
+    line = groan.spans[1]
+    assert (line.speaker, line.text, line.tags, line.action, line.edited) == ("Tom", "", ["[groan]"], "rewrite", True)
+    assert beth.spans[1].speaker == "Beth"
+    assert (read.spans[1].speaker, read.spans[1].text, read.spans[1].tags) == ("narrator", "He smiled and said,", [])
+    assert [s.speaker for s in keep_hand_edits(fresh, beth).spans] == ["Watson", "Beth"]
+    assert [s.speaker for s in keep_hand_edits(moved, beth).spans] == ["Watson", "Watson"]
+    with pytest.raises(ValueError, match="Only narration"):
+        sound_line(ROW, "p7s0", "Tom", "[groan]")
 
 
 # Catches a quoted term split out as dialogue that can't be put back into the sentence around it in one step.

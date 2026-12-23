@@ -1,4 +1,4 @@
-{% from "_macros.html" import pager, state_badge, render_details, jump_links, result_link, chapter_divider, speaker_label, effect_text %}
+{% from "_macros.html" import pager, state_badge, render_details, jump_links, result_link, chapter_divider, speaker_label, effect_text %}{% from "_icons.html" import needs %}
 <div id="chunk-list"
      hx-get="/story/{{ name|urlencode }}/chunks/list?{{ {'q': q, 'page': page.number, 'state': state, 'chapter': chapter}|qs }}"
      hx-trigger="{{ 'state-changed from:body, ' if live }}refresh-chunks from:body, job-started from:body"
@@ -11,7 +11,7 @@
     {% if broken %}<button class="small" hx-post="/story/{{ name|urlencode }}/chunks/recheck" hx-target="#chunk-note" hx-swap="innerHTML"
       title="Checks broken chunks' takes again with today's word check, respellings and sound-alikes, from what Whisper heard when they were made. Nothing is generated.">Re-check broken chunks</button>
     <button class="small" hx-post="/story/{{ name|urlencode }}/chunks/rerender-broken" hx-target="#chunk-note" hx-swap="innerHTML"
-      title="Renders chunks {{ broken }} again, with up to three takes each, even when retries are off">Render broken chunks again (with retries)</button>{% endif %}
+      title="Renders chunks {{ broken }} again, with up to three takes each, even when retries are off">{{ needs("chatterbox") }}Render broken chunks again (with retries)</button>{% endif %}
   </div>
   {% if paused %}
   <p class="offer">Chunks {{ paused }} have a pause longer than {{ max_pause }}s inside them. Trimming cuts each one down
@@ -63,9 +63,9 @@
         <button class="icon" hx-post="/jobs/{{ row.job.id }}/stop" hx-swap="none"
                 title="{{ 'Stop' if row.state == 'rendering' else 'Cancel' }} {{ row.job.label }}: {{ 'stops' if row.state == 'rendering' else 'cancels' }} the whole job, with any other chunks it was rendering">{{ "■" if row.state == "rendering" else "✕" }}</button>
         {% else %}
-        <button class="icon" hx-post="/story/{{ name|urlencode }}/chunks/rerender" hx-target="#chunk-note"
+        <button class="icon tone chatterbox" hx-post="/story/{{ name|urlencode }}/chunks/rerender" hx-target="#chunk-note"
                 hx-vals='{{ ({"numbers": row.number|string, "retry": "1"} if row.state == "broken" else {"numbers": row.number|string})|tojson }}'
-                title="{{ 'Render audio' if row.state == 'missing' else 'New audio take' }}: generates audio for this chunk's text as it is now, with a new seed. It doesn't re-chunk; the ↻ by the chunk number does.">↻</button>{% endif %}
+                title="{{ 'Render audio' if row.state == 'missing' else 'New audio take' }}: generates audio for this chunk's text as it is now, with a new seed. It doesn't re-chunk; the ↻ by the chunk number does. Needs Chatterbox running.">↻</button>{% endif %}
       </div>
     </div>
   </div>

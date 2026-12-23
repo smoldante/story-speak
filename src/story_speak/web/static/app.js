@@ -144,6 +144,7 @@ function setCastSort(select) {
   applyCastSort();
 }
 
+// Orders the cast cards by the saved sort, moving none already in order: a moved card's open modal loses its top layer.
 function applyCastSort() {
   const list = document.getElementById("cast-cards");
   if (!list) return;
@@ -154,7 +155,9 @@ function applyCastSort() {
   const rows = [...list.querySelectorAll(":scope > [data-name]")].map((card) => ({ card, cast: Number(card.dataset.cast) }));
   const pinned = rows.filter((row) => "pinned" in row.card.dataset);
   const rest = rows.filter((row) => !("pinned" in row.card.dataset)).sort(castSorts[sort]);
-  list.append(...pinned.map((row) => row.card), ...rest.map((row) => row.card));
+  const order = [...pinned, ...rest].map((row) => row.card);
+  if (order.every((card, i) => card === rows[i].card)) return;
+  list.append(...order);
 }
 
 document.addEventListener("DOMContentLoaded", applyCastSort);
@@ -303,7 +306,7 @@ document.addEventListener("input", (event) => {
   if (!(button instanceof HTMLElement)) return;
   const count = countNumbers(field.value, Number(field.dataset.total));
   const noun = button.dataset.noun;
-  button.textContent = count === null ? `Render these ${noun}s` : `Render ${count} ${noun}${count === 1 ? "" : "s"}`;
+  (button.querySelector(".label") ?? button).textContent = count === null ? `Render these ${noun}s` : `Render ${count} ${noun}${count === 1 ? "" : "s"}`;
 });
 
 // A toast clears itself a few seconds after its last message, unless it's an error, which stays until the next one.
@@ -355,11 +358,11 @@ async function copyPrompt(url, button) {
   flashLabel(button, `Copied ${text.length.toLocaleString()} characters`);
 }
 
-// Copies the log shown in the button's dialog.
+// Copies the logs or records shown in the button's dialog, blank-line separated.
 async function copyLog(button) {
   const dialog = button.closest("dialog");
   try {
-    await copyText(dialog.querySelector("pre.log").textContent, dialog);
+    await copyText([...dialog.querySelectorAll("pre.log")].map((pre) => pre.textContent).join("\n\n"), dialog);
     flashLabel(button, "Copied");
   } catch {
     flashLabel(button, "Couldn't copy");
@@ -481,6 +484,11 @@ document.addEventListener("htmx:afterRequest", (event) => {
     htmx.ajax("GET", location.href, { target: "#page-chips", select: "#page-chips", swap: "morph:outerHTML" });
 });
 
+// The Script tab follows a running attribute job: each paragraph it finishes shows, and the next one shows as attributing.
+document.body.addEventListener("story-progress", () => {
+  if (document.body.dataset.tab === "script") refreshStoryView();
+});
+
 // On the paragraph page every layer shows the same paragraph, so a save on one layer redraws the others from the files.
 document.body.addEventListener("story-edited", () => {
   if (document.body.dataset.tab === "paragraph") refreshStoryView();
@@ -528,3 +536,20 @@ new EventSource("/api/events").onmessage = (event) => {
   if (storyProgress !== null && progressNow !== storyProgress) htmx.trigger(document.body, "story-progress");
   storyProgress = progressNow;
 };
+
+// Lists the running services on <body data-up>, from the nav's Services chip, so buttons that need one show whether it's up.
+const markServicesUp = () => {
+  const up = [...document.querySelectorAll(".service-icons .service.running")].map((s) => s.dataset.service);
+  document.body.dataset.up = up.join(" ");
+};
+document.addEventListener("htmx:afterSettle", (event) => {
+  if (event.target.closest?.(".service-icons")) markServicesUp();
+});
+
+// Names the ticked speakers on their picker, since a search only redraws the list, then searches with them.
+function pickSpeakers(box) {
+  const pick = box.closest("details");
+  const names = [...pick.querySelectorAll("input:checked")].map((input) => input.parentElement.textContent.trim());
+  pick.querySelector("summary").textContent = `${names.length ? names.join(", ") : "all speakers"} ▾`;
+  box.form.requestSubmit();
+}

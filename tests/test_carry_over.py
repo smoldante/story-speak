@@ -1,10 +1,11 @@
 from argparse import Namespace
 
 from story_speak.cast.attribution import speaker_lookup
-from story_speak.cast.carry_over import carry_over, carry_script
-from story_speak.pipeline import run_carry
-from story_speak.cast.reviews import SpanReview
-from story_speak.core.schema import AttributedParagraph, Cast, Character, Narrator, SegmentedParagraph, SegmentEdit, VoiceChange
+from story_speak.cast.carry_over import carry_over, carry_script, follow_clean_edit
+from story_speak.pipeline import run_carry, run_segment
+from story_speak.cast.reviews import SpanReview, edit_cleaned
+from story_speak.core.schema import (Answer, AttributedParagraph, Cast, Chapter, Chapters, Character, CleanedParagraph, Narrator,
+                                     SegmentedParagraph, SegmentEdit, VoiceChange)
 from story_speak.core.store import Story
 
 CAST = Cast(voice_library="", narrator=Narrator(), characters=[Character(name="Irene"), Character(name="Lestrade")])
@@ -117,6 +118,36 @@ def test_carrying_one_paragraph_keeps_its_review_through_merged_quotes_and_leave
     assert (spoken.text, spoken.speaker, spoken.delivery, spoken.tags) == (
         "That you underestimate a woman's... wit! Tada!", "Irene", "amused", ["[chuckle]"])
     assert second == other and "1 paragraph" in summary
+
+
+# Catches a Clean edit that splits a paragraph leaving every paragraph after it on the wrong script (they all shift by
+# one, and fixing them one at a time lost each one's review), chapters after it starting a paragraph early, and a
+# paragraph's own carry only looking at the old row with its number.
+def test_a_clean_edit_that_adds_a_paragraph_carries_the_whole_script_onto_the_new_numbers(tmp_path):
+    story = Story(tmp_path)
+    for paragraph, text in enumerate(["The door opened.", '"Who is it?"', '"Just me."']):
+        story.save_cleaned(CleanedParagraph(paragraph=paragraph, original=text, cleaned=[text]))
+    story.write_cleaned_text()
+    run_segment(Namespace(work=tmp_path))
+    story.write_cast(CAST)
+    for paragraph, speaker in ((1, "Irene"), (2, "Lestrade")):
+        story.save_attributed(row(paragraph, line(f"p{paragraph}s0", "dialogue", story.segments()[paragraph].text.strip('"'),
+                                                  speaker, edited=True)))
+    story.save_attributed(row(0, line("p0s0", "narration", "The door opened.", "narrator")))
+    story.write_chapters(Chapters(chapters=[Chapter(start=0, title="One"), Chapter(start=2, title="Two")]))
+
+    edit_cleaned(story, 2, Answer(choice="e", text='"Just me, and the cat."'))
+    assert follow_clean_edit(story) == "Segmented again." and story.segments()[2].text == '"Just me, and the cat."'
+    edit_cleaned(story, 2, Answer(choice="e", text='"Just me."'))
+    follow_clean_edit(story)
+
+    edit_cleaned(story, 0, Answer(choice="e", text="The door opened.\n\nRain blew in."))
+    followed = follow_clean_edit(story)
+
+    assert [(c.start, c.title) for c in story.chapters().chapters] == [(0, "One"), (3, "Two")]
+    assert followed and "segmented again (4 paragraphs)" in followed and story.unattributed() == []
+    assert [(r.paragraph, r.spans[0].text, r.spans[0].speaker, r.spans[0].edited) for r in story.attributed()][1:] == [
+        (1, "Rain blew in.", "narrator", False), (2, "Who is it?", "Irene", True), (3, "Just me.", "Lestrade", True)]
 
 
 # Catches the pass reaching for a model, leaving a paragraph that no longer exists in the script, losing the old script,

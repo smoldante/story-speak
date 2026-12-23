@@ -108,9 +108,11 @@ class SceneModel:
 
 
 # Catches windows that skip paragraphs, the same scene change found twice where windows overlap, a start the model
-# put outside its window, and suggestions whose first chapter doesn't start at paragraph 0.
+# put outside its window, and suggestions whose first chapter doesn't start at paragraph 0 (a chapter the model
+# starts just after the opening takes paragraph 0 instead of an extra "Opening").
 def test_found_chapters_join_overlapping_windows_into_one_list(monkeypatch):
     monkeypatch.setattr(chapter_finder, "WINDOW_CHARS", 80)
+    monkeypatch.setattr(chapter_finder, "MIN_CHAPTER_PARAGRAPHS", 3)
     rows = [CleanedParagraph(paragraph=n, original=f"p{n}", cleaned=[f"Paragraph {n} of the story."]) for n in range(10)]
     spans = chapter_finder.windows(rows)
     model = SceneModel([
@@ -124,9 +126,20 @@ def test_found_chapters_join_overlapping_windows_into_one_list(monkeypatch):
 
     assert sorted({r.paragraph for w in spans for r in w.paragraphs}) == list(range(10))
     assert all(a.last >= b.first for a, b in zip(spans, spans[1:]))
-    assert [(s.start, s.title) for s in found] == [(0, "Opening"), (1, "Arrival"), (4, "Baker Street"), (8, "Home")]
+    assert [(s.start, s.title) for s in found] == [(0, "Arrival"), (4, "Baker Street"), (8, "Home")]
     assert "[1] (speaking: Holmes)" in model.prompts[0] and "opens the story" in model.prompts[0]
     assert "“Baker Street”" in model.prompts[2]
+
+
+# Catches the finder splitting one scene into several chapters: neighbours with the same title, or a chapter only a few
+# paragraphs after the one before it.
+def test_found_chapters_drop_repeated_titles_and_chapters_too_short_to_stand_alone():
+    suggest = lambda start, title: ChapterSuggestion(start=start, title=title, reason="")
+    found = [suggest(0, "Arrival"), suggest(12, "The Ball"), suggest(25, "the ball"), suggest(30, "Midnight"),
+             suggest(34, "Escape"), suggest(50, "The Ball")]
+
+    assert [(s.start, s.title) for s in chapter_finder.tidied(found)] == [
+        (0, "Arrival"), (12, "The Ball"), (30, "Midnight"), (50, "The Ball")]
 
 
 def test_adding_a_suggestion_keeps_a_title_you_gave_and_using_them_all_starts_at_zero():

@@ -25,7 +25,7 @@ from story_speak.web import server
 from story_speak.web import storage
 from story_speak.web import views
 from story_speak.web import app as webapp
-from story_speak.runtime.jobs import Job, Step
+from story_speak.runtime.jobs import Job, Progress, Step
 from story_speak.lab.audio import join
 from test_lab_audio import silence, speech
 from story_speak.runtime.story_jobs import PASS_ARGUMENTS, pass_step
@@ -105,6 +105,20 @@ def test_describe_queues_one_speaker_and_the_cards_wait_for_it(client, monkeypat
 # Catches the other cards' voice pickers going stale when one speaker's voice changes, so a duplicate voice is missed,
 # or two speakers whose names slug alike ("Mr. Hale", "Mr Hale", or names with no Latin letters) sharing an id, so
 # every card's picker takes the same update.
+# Catches a character's pronouns not saving from the Cast tab, not showing as chosen, or saving something attribute
+# can't read.
+def test_a_characters_pronouns_save_from_the_cast_tab(client):
+    http, work = client
+    story = Story(work / "alpha")
+    story.write_cast(CAST)
+
+    page = http.post("/story/alpha/cast/Holmes", data={"voice": "built-in", "pronouns": "he"}).text
+    refused = http.post("/story/alpha/cast/Holmes", data={"voice": "built-in", "pronouns": "it"}).text
+
+    assert '<option value="he" selected>he</option>' in page
+    assert story.cast().characters[0].pronouns == "he" and "Pronouns must be one of" in refused
+
+
 def test_choosing_a_voice_redraws_who_uses_it_in_every_other_cards_picker(client, tmp_path):
     http, work = client
     for voice in ("gravel", "soft"):
@@ -166,8 +180,9 @@ def test_renaming_a_speaker_moves_their_lines_and_voice_changes(client):
     assert story.cast().characters[0].name == "Sherlock"
 
 
-# Catches a speaker's clips playing dry when they have a base effect, the effect needing a model to hear, or the clip
-# route reaching a file outside the story's voice library.
+# Catches a speaker's clips playing dry when they have a base effect, the effect needing a model to hear, the clip
+# route reaching a file outside the story's voice library, or the narrator's narration clips playing through their
+# speaking effect instead of the narration effect.
 def test_a_speakers_clips_play_through_their_base_effect_without_a_model(client, tmp_path, monkeypatch):
     http, work = client
     monkeypatch.setattr(webapp.effects_views, "PREVIEW_DIR", tmp_path / "previews")
@@ -185,10 +200,12 @@ def test_a_speakers_clips_play_through_their_base_effect_without_a_model(client,
     outside = {"clip": str(tmp_path / "elsewhere.wav"), "effect": "telephone", "strength": 1}
     assert http.get("/story/alpha/clips/heard", params=outside).status_code == 422
 
-    narrator = CAST.narrator.model_copy(update={"voice": "gravel", "base_effect": "pitch", "base_strength": -1})
+    narrator = CAST.narrator.model_copy(update={"voice": "gravel", "base_effect": "pitch", "base_strength": -1,
+                                                "narration_effect": "telephone", "narration_strength": 0.5})
     Story(work / "alpha").write_cast(CAST.model_copy(update={"narrator": narrator}))
     page = http.get("/story/alpha/cast").text
-    assert "through pitch -1 · spoken lines" in page and "effect=pitch" in page
+    assert "through telephone 0.5" in page and "effect=telephone" in page and "effect=pitch" not in page
+    assert "♪ telephone 0.5 · narration" in page and "♪ pitch -1 · speaking" in page
 
 
 # Catches the Cast tab crashing on a story with no cast yet (a fresh import), which it once did over the size effects.
@@ -253,7 +270,7 @@ def test_a_suggested_narration_edit_shows_on_the_script_until_taken_or_turned_do
     http.post("/story/alpha/script/p1s0/suggestion")
     kept = story.attributed()[1].spans[0]
 
-    assert "Suggested: “He waited.”" in page and "Suggested:" not in taken
+    assert '<span class="diff">He <del>waited by the door for a long time.</del> <ins>waited.</ins> </span>' in page and "Suggested:" not in taken
     assert (rewritten.action, rewritten.text, rewritten.needs_review, rewritten.suggested) == ("rewrite", "He waited.", False, None)
     assert (kept.action, kept.text, kept.needs_review, kept.suggested) == ("keep", "He waited by the door for a long time.", False, None)
 
@@ -380,7 +397,8 @@ def test_the_event_stream_can_send_a_job_queued_from_the_ui(tmp_path):
     assert (sent["jobs"][0]["scope"], sent["jobs"][0]["subject"], sent["jobs"][0]["steps"]) == ("story", "bohemia", ["attribute"])
 
 
-# Catches the re-attribute form being swallowed by another route (it once matched the script line editor's URL).
+# Catches the re-attribute form being swallowed by another route (it once matched the script line editor's URL), and
+# "from here" not running to the story's last paragraph.
 def test_re_attributing_paragraphs_queues_attribute_for_just_those(client, monkeypatch):
     http, _ = client
     queued = []
@@ -388,10 +406,11 @@ def test_re_attributing_paragraphs_queues_attribute_for_just_those(client, monke
 
     page = http.post("/story/alpha/reattribute", data={"paragraphs": "0, 1"})
     refused = http.post("/story/alpha/reattribute", data={"paragraphs": "7"})
+    from_here = http.post("/story/alpha/reattribute", data={"start": "1"})
 
-    [(_, _, _, [step])] = queued
-    command = step.prepare()
-    assert page.status_code == 200 and step.name == "attribute" and command[command.index("--only") + 1] == "0, 1"
+    commands = [step.prepare() for (_, _, _, [step]) in queued]
+    assert page.status_code == 200 and from_here.status_code == 200
+    assert [c[c.index("--only") + 1] for c in commands] == ["0, 1", "1-1"]
     assert "outside 0-1" in refused.text
 
 
@@ -936,9 +955,10 @@ def test_a_script_voice_change_reaches_the_speakers_later_chunks_and_shows_on_ca
     assert "/audio/heard/" not in as_rendered
 
 
-# Catches a line overlay reaching other lines or narration, wiping the story's voice changes (they share a file) or being
-# wiped by them, not showing on its line and chunk, or not going away with ×.
-def test_a_line_overlay_reaches_only_its_spoken_line_and_keeps_the_voice_changes(client):
+# Catches a line overlay reaching other lines, narration refusing one (an inner voice in the narrator's own words),
+# wiping the story's voice changes (they share a file) or being wiped by them, not showing on its line and chunk, or not
+# going away with ×.
+def test_a_line_overlay_reaches_only_its_line_and_keeps_the_voice_changes(client):
     http, work = client
     story = Story(work / "alpha")
     lines = [Chunk(id=f"c{i}", paragraph=int(span[1]), speaker=speaker, delivery="neutral", kind=kind,
@@ -951,18 +971,20 @@ def test_a_line_overlay_reaches_only_its_spoken_line_and_keeps_the_voice_changes
 
     http.post("/story/alpha/script/p0s0/effect", data={"speaker": "narrator", "effect": "pitch", "strength": "0.5"})
     saved = http.post("/story/alpha/script/p1s0/overlay", data={"effect": "telephone", "strength": "0.8"})
-    narration = http.post("/story/alpha/script/p0s1/overlay", data={"effect": "telephone", "strength": "1"}).text
+    narration = http.post("/story/alpha/script/p0s1/overlay", data={"effect": "telephone", "strength": "1"})
     http.post("/story/alpha/script/p0s0/effect", data={"speaker": "Holmes", "effect": "aged", "strength": "1"})
     script = http.get("/story/alpha/script").text
     chunk_rows = http.get("/story/alpha/chunks").text.split('class="chunk')[1:]
     http.post("/story/alpha/script/p1s0/overlay", data={"remove": "1"})
 
-    assert saved.headers["HX-Refresh"] == "true" and "Overlays go on spoken lines" in narration
-    assert [o.span_id for o in Story(work / "alpha").line_overlays()] == [] and len(story.voice_changes()) == 2
+    assert saved.headers["HX-Refresh"] == "true" and narration.headers["HX-Refresh"] == "true"
+    assert [o.span_id for o in Story(work / "alpha").line_overlays()] == ["p0s1"] and len(story.voice_changes()) == 2
     assert [i for i, row in enumerate(chunk_rows) if "+ telephone 0.8" in row] == [2] and "♪ pitch 0.5" in chunk_rows[2]
+    assert [i for i, row in enumerate(chunk_rows) if "+ telephone" in row] == [1, 2]
     line = script.partition('id="line-p1s0"')[2]
     assert "+ telephone 0.8 on this line" in line and re.search(r'id="overlay-set-p1s0".*?<option value="telephone"[^>]*selected', line, re.S)
-    assert "+ telephone" not in script.partition('id="line-p1s0"')[0]
+    assert "+ telephone" not in script.partition('id="line-p0s1"')[0]
+    assert "+ telephone 1 on this line" in script.partition('id="line-p0s1"')[2].partition('id="line-p1s0"')[0]
 
 
 # Catches the Effects page having nothing to try an effect on before any voice is added, the built-in narration not
@@ -987,8 +1009,9 @@ def test_an_effect_can_be_tried_on_the_built_in_narration_with_no_voices(client,
 
 
 # Catches the Effects page losing a draft's steps as you edit it (a step added, moved, retyped or removed), a preview
-# not playing the draft as it stands, a saved effect not reaching the library or the Script tab's choices, a rename or
-# delete of an effect a story uses going through, and an unused one not deleting.
+# not playing the draft as it stands, a saved effect not reaching the library or the Script tab's choices, a rename
+# leaving a story's voice changes or cast on the old name, a delete of an effect a story uses going through, and an
+# unused one not deleting.
 def test_an_effect_is_built_step_by_step_previewed_and_saved(client, monkeypatch, tmp_path):
     http, work = client
     voices = tmp_path / "library"
@@ -1011,10 +1034,13 @@ def test_an_effect_is_built_step_by_step_previewed_and_saved(client, monkeypatch
     kept = effect_named(load_library(), "walkie-talkie")
     story = Story(work / "alpha")
     story.write_voice_changes([VoiceChange(paragraph=0, span_id="p0s0", speaker="Holmes", effect="walkie-talkie", strength=1)])
-    renamed = http.post("/effects/save", data={**draft, **steps, "original": "walkie-talkie", "name": "radio"}).text
-    in_use = http.post("/effects/delete", data={"effect": "walkie-talkie"}).text
+    cast = story.cast()
+    story.write_cast(cast.model_copy(update={"narrator": cast.narrator.model_copy(update={"narration_effect": "walkie-talkie"})}))
+    renamed = http.post("/effects/save", data={**draft, **steps, "original": "walkie-talkie", "name": "radio"})
+    in_use = http.post("/effects/delete", data={"effect": "radio"}).text
     story.write_voice_changes([])
-    deleted = http.post("/effects/delete", data={"effect": "walkie-talkie"})
+    story.write_cast(cast)
+    deleted = http.post("/effects/delete", data={"effect": "radio"})
 
     assert all(f'href="/effects?edit={e.name}"' in page for e in BUILT_IN)
     assert added.count('name="step_transform"') == 1 and 'name="step0_hz"' in added
@@ -1025,8 +1051,9 @@ def test_an_effect_is_built_step_by_step_previewed_and_saved(client, monkeypatch
     assert re.search(r'type="range" name="strength" min="-2.0" max="2.0" step="0.025" value="1.5"', widened)
     assert "Max strength goes from 1 (the chain as built) to 3, not 4" in too_far
     assert kept and kept.steps == [step("overdrive", drive=0.6), step("highpass", hz=500)] and kept.max_strength == 2
-    assert "can&#39;t be renamed" in renamed and "alpha: 1 voice change" in in_use
-    assert deleted.headers["HX-Redirect"] == "/effects" and effect_named(load_library(), "walkie-talkie") is None
+    assert renamed.headers["HX-Redirect"] == "/effects?edit=radio" and effect_named(load_library(), "walkie-talkie") is None
+    assert "alpha: 1 voice change; base effect of narrator's narration" in in_use
+    assert deleted.headers["HX-Redirect"] == "/effects" and effect_named(load_library(), "radio") is None
 
 
 # Catches Revert showing on an effect as saved (or hiding once a redraw changed it), and the strength slider or a
@@ -1078,7 +1105,7 @@ def test_editing_a_cleaned_paragraph_reaches_segment_and_answers_its_question(cl
     card = http.post("/story/alpha/clean/0", data={"choice": "e", "text": '"Hi," she said.\n\n"Bye."'}).text
 
     assert 'id="clean-edit-0"' in form and "Hi, she said.</textarea>" in form
-    assert "Run segment" in card and "badge warn" not in card
+    assert "Saved." in card and "badge warn" not in card
     assert story.cleaned_text() == '"Hi," she said.\n\n"Bye."\n'
     assert story.open_questions("clean") == []
 
@@ -1098,6 +1125,24 @@ def test_a_flagged_card_shows_the_rewrite_and_accept_applies_it(client):
     assert "<ins>for</ins>" in tab and "the script uses the original until you accept it" in tab
     assert 'class="neighbour"' not in tab and re.search(r'class="neighbour"[^>]*>Then the bell rang\.', flagged)
     assert story.cleaned()[0].cleaned == ["He waited for hours."] and "badge warn" not in accepted
+
+
+# Catches the Script tab not showing which paragraph a running attribute job is on (progress counts segments from 1),
+# or showing it for another step's progress.
+def test_the_script_tab_marks_the_paragraph_attribute_is_working_on(client, monkeypatch):
+    http, work = client
+    story = Story(work / "alpha")
+    job = Job(1, "story", "alpha", work, [Step("attribute", None, lambda: None)], status="running", current="attribute",
+              progress=Progress("Paragraph", 2, 2))
+    monkeypatch.setattr(webapp.runner, "jobs", [job])
+    second = story.script_segments()[1].paragraph
+
+    working = http.get("/story/alpha/script").text
+    job.current = "chunk"
+    other = http.get("/story/alpha/script").text
+
+    assert working.count("attributing…") == 1
+    assert "attributing…" in working.partition(f'id="script-{second}"')[2] and "attributing…" not in other
 
 
 # Catches Clean again cleaning the whole story or the edit not being saved before it's cleaned again, and a card that
@@ -1182,7 +1227,7 @@ def test_changing_the_preview_delivery_keeps_the_typed_line(client):
 
     preview = http.get("/story/alpha/cast/Holmes/sample", params={"delivery": "amused", "line": "Hello  there, my friend."}).text
 
-    assert '<textarea name="line" rows="2">Hello there, my friend.</textarea>' in preview
+    assert '>Hello there, my friend.</textarea>' in preview
     assert '<option selected>amused</option>' in preview
 
 
@@ -1263,7 +1308,7 @@ def test_every_form_has_an_id_and_no_id_repeats_on_a_page(client, monkeypatch):
     for start in (0.0, 3.0):
         http.post("/voices/studio-interview/sources/s1/segments", data={"start": start, "end": start + 2.5})
     pages = [f"/story/alpha/{tab}" for tab in views.TABS]
-    pages += ["/voices", "/voices/studio-interview", "/settings", "/stories"]
+    pages += ["/voices", "/voices/studio-interview", "/settings", "/stories", "/debug/playground"]
 
     problems = {url: id_problems(http.get(url).text) for url in pages}
 
@@ -1728,7 +1773,7 @@ def test_suggested_chapters_filter_the_script_by_their_segment_paragraphs(client
 
 
 # Catches the paragraph page showing the wrong segment paragraphs for an original one clean split in two, and showing
-# segments or script by stale numbers after a clean edit, before segment has run again.
+# a clean edit not reaching its segment straight away.
 def test_the_paragraph_page_shows_every_layer_of_one_original_paragraph(client):
     http, work = client
     story = Story(work / "alpha")
@@ -1746,7 +1791,7 @@ def test_the_paragraph_page_shows_every_layer_of_one_original_paragraph(client):
     assert 'id="script-2"' not in first and "Next ▶" in first
     assert id_problems(first) == ([], [], []) and reloads_on_click(first) == []
     assert saved.headers["HX-Trigger-After-Settle"] == "story-edited"
-    assert "segment out of date" in second and 'id="script-2"' not in second
+    assert "segment out of date" not in second and "Just me, Holmes." in second and "to attribute again" in second
     assert http.get("/story/alpha/paragraph/7").status_code == 404
 
 
@@ -1826,7 +1871,8 @@ def test_out_of_date_segments_chapter_chip_filters_and_a_kept_cast(client):
     story.save_cleaned(CleanedParagraph(paragraph=1, original="Just me.", cleaned=["Just me."]))
     story.write_cleaned_text()
     story.write_segments(segmented("Who is it?", "Just me."))
-    http.post("/story/alpha/clean/1", data={"choice": "e", "text": "Just me, Holmes."})
+    story.save_cleaned(CleanedParagraph(paragraph=1, original="Just me.", cleaned=["Just me, Holmes."]))
+    story.write_cleaned_text()
 
     segments = http.get("/story/alpha/segments?show=stale").text
     chapters = http.get("/story/alpha/chapters").text
@@ -1902,19 +1948,24 @@ def test_a_services_context_is_picked_from_a_dropdown(client, monkeypatch):
     assert 'name="context"' not in http.get("/services/chatterbox").text
 
 
-# Catches a stopped service showing an icon under the Services chip, a running or starting one missing, or the chip
-# never asking for them.
+# Catches a stopped service showing an icon under the Services chip, a running or starting one missing (or not naming
+# its service, which buttons read to show whether what they need is up), the chip never asking for them, and a button
+# that needs a service not saying which: a pass's Run button, attributing on the Script tab, rendering on the Chunks tab.
 def test_the_services_chip_shows_an_icon_for_each_service_that_is_up(client, monkeypatch):
     http, _ = client
     states = {"llama": "running", "writer": "stopped", "chatterbox": "starting"}
     monkeypatch.setattr(webapp.services, "service", lambda name: types.SimpleNamespace(status=lambda: states[name]))
 
     icons = http.get("/nav/services").text
+    script, chunks = http.get("/story/alpha/script").text, http.get("/story/alpha/chunks").text
 
-    assert 'class="service running" role="img" aria-label="llama running"' in icons
-    assert 'class="service starting" role="img" aria-label="TTS (chatterbox) starting"' in icons
+    assert 'class="service running" data-service="llama" role="img" aria-label="llama running"' in icons
+    assert 'class="service starting" data-service="chatterbox" role="img" aria-label="TTS (chatterbox) starting"' in icons
     assert "writer" not in icons
     assert 'hx-get="/nav/services"' in http.get("/stories").text
+    needs = lambda service, label, page: re.search(rf'<span class="needs {service}"[^>]*>.*?</span>\s*{label}', page, re.S)
+    assert needs("llama", "Run attribute", script) and needs("llama", "Attribute these paragraphs", script)
+    assert needs("chatterbox", r'<span class="label">Render', chunks) and not needs("llama", "Run chunk", chunks)
 
 
 # Catches clearing unused takes removing a take a chunk still plays or leaving the old take's render record behind,
@@ -1955,3 +2006,196 @@ def test_storage_clears_unused_takes_and_heard_audio_and_keeps_the_takes_chunks_
     assert sorted(story.path(AUDIO).glob("*.wav")) == in_use and story.render_record(old) is None
     assert not cached.exists() and "Cleared" in cleared
     assert http.post("/story/alpha/storage/takes/clear").status_code == 400
+
+
+# Catches a playground step not filling its box or dropping the boxes it didn't touch, a story case not loading into
+# every box, or a bad box crashing the page instead of saying which box and how to fix it.
+def test_the_playground_runs_one_step_at_a_time_and_loads_a_story_case(client):
+    http, _ = client
+    boxes = {"original": "Beth: Hello there!\n\nTom: Hi.\n\nBeth: Bye.", "cleaned": "", "segments": "", "script": "",
+             "cast": "Beth\nTom", "script_lines": "true", "engine": "chatterbox-turbo", "story": "alpha"}
+
+    boxes["cleaned"] = html.unescape(re.search(r'name="cleaned"[^>]*>(.*?)</textarea>', http.post(
+        "/debug/playground", data={**boxes, "step": "clean"}).text, re.S).group(1))
+    segmented_page = http.post("/debug/playground", data={**boxes, "step": "segment"}).text
+    boxes["segments"] = html.unescape(re.search(r'name="segments"[^>]*>(.*?)</textarea>', segmented_page, re.S).group(1))
+    scripted = http.post("/debug/playground", data={**boxes, "step": "attribute-rules"}).text
+    loaded = http.post("/debug/playground", data={**boxes, "step": "load", "paragraphs": "0-1"}).text
+    broken = http.post("/debug/playground", data={**boxes, "segments": "nope", "step": "attribute-rules"}).text
+
+    assert boxes["cleaned"] == 'Beth: "Hello there!"\n\nTom: "Hi."\n\nBeth: "Bye."'
+    assert '"id": "p2s1"' in boxes["segments"] and "Beth: Hello there!" in segmented_page
+    assert "¶0: by rule p0s0, p0s1" in scripted and "<b>Beth</b>" in scripted
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; Who is it?" in loaded and '"Holmes"' in html.unescape(loaded)
+    assert "segments box" in broken and "Beth: Hello there!" in broken
+
+
+# Catches a card's ⚑ not reaching the playground with its paragraph loaded, a clean card's original number taken for a
+# segment number, or a paragraph not yet segmented failing instead of loading what clean made of it.
+def test_cards_open_their_paragraph_in_the_playground(client):
+    http, work = client
+    Story(work / "gamma").save_cleaned(CleanedParagraph(paragraph=0, original="teh end", cleaned=["The end."]))
+
+    script_tab = http.get("/story/alpha/script").text
+    from_script = html.unescape(http.get("/debug/playground?story=alpha&paragraphs=1").text)
+    unsegmented = html.unescape(http.get("/debug/playground?story=gamma&original=0").text)
+    missing = http.get("/debug/playground?story=gamma&original=9").text
+
+    assert 'href="/debug/playground?story=alpha&amp;paragraphs=1"' in script_tab
+    assert '"id": "p1s0"' in from_script and '"id": "p0s0"' not in from_script and "Just me." in from_script
+    assert re.search(r'name="cleaned"[^>]*>The end\.</textarea>', unsegmented) and re.search(r'name="segments"[^>]*></textarea>', unsegmented)
+    assert "no cleaned paragraph 9" in missing
+
+
+# Catches the Script tab refusing to make narration a character's sound, a sound line its speaker can't be changed on
+# (the line form rejected any speaker but the narrator on narration), or one that can't be read as narration again.
+def test_a_narration_line_becomes_a_sound_line_on_the_script_tab_and_back(client):
+    http, work = client
+    story = Story(work / "alpha")
+
+    offered = "♪ sound only" in http.get("/story/alpha/script").text
+    made = http.post("/story/alpha/script/p0s1/sound-line", data={"speaker": "Holmes", "tag": "[sigh]"}).text
+    moved = http.post("/story/alpha/script/p0s1", data={"speaker": "narrator", "delivery": "neutral"}).text
+    sound = story.attributed()[0].spans[1]
+    read = http.post("/story/alpha/script/p0s1/sound-line", data={"tag": ""}).text
+
+    assert offered and "· sound" in made and "[sigh]" in made
+    assert "note error" not in moved and (sound.speaker, sound.tags, sound.text) == ("narrator", ["[sigh]"], "")
+    assert "she asked." in read and story.attributed()[0].spans[1].tags == []
+
+
+# Catches the {} modal showing the record from when the page loaded, so an edit made since (which only redraws its
+# line) didn't show, and a segment hand edit missing beside segment's split.
+def test_the_raw_view_shows_records_as_stored_now(client):
+    http, work = client
+
+    page = http.get("/story/alpha/script").text
+    http.post("/story/alpha/script/p0s1", data={"speaker": "narrator", "delivery": "neutral", "skip": "1"})
+    script = html.unescape(http.get("/story/alpha/script/0/raw").text)
+    Story(work / "alpha").write_segments([SegmentedParagraph(paragraph=1, text='"Just me."', spans=[
+        Span(id="p1s0", kind="dialogue", text="Just me.")])])
+    http.post("/story/alpha/paragraphs/1/spans/p1s0", data={"text": '"Only me."', "kind": "dialogue"})
+    segment = html.unescape(http.get("/story/alpha/paragraphs/1/raw").text)
+
+    assert 'hx-get="/story/alpha/script/0/raw"' in page
+    assert '"action": "drop"' in script and '"edited": true' in script
+    assert "Your edit, which attribute reads instead" in segment and "Only me." in segment
+    assert http.get("/story/alpha/script/9/raw").status_code == 404
+
+
+# Catches a narration line flagged with nothing to act on (the model gave it no label, or a rewrite with no text) that
+# couldn't be cleared: dialogue settles through its speaker choices and a suggestion through Use it, but this had neither.
+def test_flagged_narration_without_a_suggestion_can_be_settled_as_is(client):
+    http, work = client
+    story = Story(work / "alpha")
+    row = story.attributed()[0]
+    story.save_attributed(row.model_copy(update={"spans": [row.spans[0], row.spans[1].model_copy(update={"needs_review": True})]}))
+
+    page = http.get("/story/alpha/script").text
+    settled = http.post("/story/alpha/script/p0s1/speaker", data={"speaker": "narrator"}).text
+    line = story.attributed()[0].spans[1]
+
+    assert "✓ Fine as is" in page
+    assert (line.needs_review, line.edited, line.text) == (False, True, "she asked.") and "✓ Fine as is" not in settled
+
+
+# Catches the narrator card not saving its narration effect apart from its speaking effect, or saving an effect the
+# library doesn't have.
+def test_the_narrator_card_saves_narration_and_speaking_effects_apart(client):
+    http, work = client
+    form = {"voice": views.BUILT_IN, "names": "", "description": "", "base_effect": "pitch", "base_strength": "-1",
+            "narration_effect": "telephone", "narration_strength": "0.5"}
+
+    saved = http.post("/story/alpha/cast/narrator", data=form).text
+    narrator = Story(work / "alpha").cast().narrator
+    refused = http.post("/story/alpha/cast/narrator", data={**form, "narration_effect": "kazoo"}).text
+
+    assert "Narration effect" in saved and "Speaking effect" in saved
+    assert (narrator.narration_effect, narrator.narration_strength, narrator.base_effect, narrator.base_strength) == (
+        "telephone", 0.5, "pitch", -1)
+    assert "No effect called kazoo" in refused and Story(work / "alpha").cast().narrator.narration_effect == "telephone"
+
+
+# Catches the editor not offering another effect as a step, not keeping which one or a step's follows and base through
+# a redraw and a save, the preview not playing a stack, or a stack that loops being saved.
+def test_the_effect_editor_stacks_another_effect_and_sets_how_each_step_follows_strength(client, monkeypatch, tmp_path):
+    from story_speak.web.effects_views import SAMPLE_CLIP
+
+    _, work = client
+    http = TestClient(webapp.app)
+    monkeypatch.setattr(webapp, "settings", lambda: Settings(work_root=str(work), voices=str(tmp_path / "no-voices")))
+    draft = {"original": "", "name": "call", "description": "", "sample": str(SAMPLE_CLIP)}
+    steps = {"step_transform": ["volume", "stack"], "step0_db": "-3", "step0_follows": "0", "step0_base": "1",
+             "step1_effect": "telephone", "step1_follows": "0.5", "step1_base": "0.25"}
+
+    added = http.post("/effects/editor", data={**draft, "action": "add", "add_transform": "stack"}).text
+    redrawn = http.post("/effects/editor", data={**draft, **steps, "action": "refresh"}).text
+    preview = http.post("/effects/preview", data={**draft, **steps, "strength": "1"}).text
+    saved = http.post("/effects/save", data={**draft, **steps})
+    looped = http.post("/effects/save", data={**draft, **steps, "original": "telephone", "name": "telephone"}).text
+    editing_telephone = http.get("/effects?edit=telephone").text
+
+    assert re.search(r'<option value="stack"[^>]*selected', added) and 'name="step0_effect"' in added
+    assert re.search(r'name="step1_effect"[\s\S]*?<option value="telephone"[^>]*selected', redrawn)
+    assert re.search(r'name="step0_follows"[^>]*value="0"', redrawn) and re.search(r'name="step1_base"[^>]*value="0.25"', redrawn)
+    assert '<audio controls autoplay' in preview and saved.headers["HX-Redirect"] == "/effects?edit=call"
+    kept = effect_named(load_library(), "call")
+    assert kept and [(s.transform, s.follows, s.base, s.effect) for s in kept.steps] == [
+        ("volume", 0, 1, ""), ("stack", 0.5, 0.25, "telephone")]
+    assert "a loop back to telephone" in looped and "the effect call, stacked" in editing_telephone
+
+
+# Catches the cast card's "found in" link navigating away instead of opening the modal; the modal leaving out a
+# paragraph of the stretch the cast pass read or showing one past it, not marking the character's names, the line it
+# quoted or the paragraph that line matched, not saying when none of their names is in the stretch, a cast made before
+# stretches were kept showing nothing around its paragraph, or answering for a character with nowhere found.
+def test_found_in_opens_the_stretch_the_cast_pass_read_in_a_modal(client):
+    http, work = client
+    story = Story(work / "alpha")
+    texts = {2: "Far before.", 3: "Mr. Holmes came in.", 4: "“You have been in Afghanistan,” he said.", 5: "Silence.", 9: "Far after."}
+    for paragraph, text in texts.items():
+        story.save_cleaned(CleanedParagraph(paragraph=paragraph, original=text, cleaned=[text]))
+    holmes = CAST.characters[0].model_copy(update={"found_in": 4, "found_line": "You have been in Afghanistan", "found_window": [3, 5]})
+    story.write_cast(CAST.model_copy(update={"characters": [holmes]}))
+
+    page = http.get("/story/alpha/cast").text
+    found = http.get("/story/alpha/cast/Holmes/found").text
+    story.write_cast(CAST.model_copy(update={"characters": [holmes.model_copy(update={"aliases": [], "name": "Sherlock"})]}))
+    unnamed = http.get("/story/alpha/cast/Sherlock/found").text
+    story.write_cast(CAST.model_copy(update={"characters": [holmes.model_copy(update={"found_window": []})]}))
+    older = http.get("/story/alpha/cast/Holmes/found").text
+    story.write_cast(CAST)
+    nowhere = http.get("/story/alpha/cast/Holmes/found")
+
+    assert re.search(r'<button type="button" class="link-button muted" hx-get="/story/alpha/cast/Holmes/found"[^>]*>found in ¶ 4</button>', page)
+    assert 'href="/story/alpha/paragraph/4">Open paragraph 4</a>' in page
+    shown = lambda modal: re.findall(r'>¶ (\d+)</a>', modal)
+    assert shown(found) == ["3", "4", "5"] and "cleaned paragraphs 3–5" in found
+    assert 'Mr. <mark class="name">Holmes</mark> came in.' in found and '<mark class="line">You have been in Afghanistan</mark>' in found
+    assert re.search(r'class="found-paragraph found">\s*<a[^>]*>¶ 4<', found) and "names appear here" not in found
+    assert "None of Sherlock's names appear here" in unnamed
+    assert shown(older) == ["2", "3", "4", "5"] and nowhere.status_code == 404
+
+
+# Catches the speaker filter matching by text instead of who says a line, the narrator matching on narration (which is
+# in nearly every paragraph) instead of their spoken lines, two picks not adding up, the pick being lost by the review
+# chip or not shown ticked, a picked speaker no longer in the cast having no box to untick, and the Cast tab's lines
+# link searching the name as text instead of picking the speaker.
+def test_the_script_tab_shows_only_paragraphs_where_the_picked_speakers_say_a_line(client):
+    http, _ = client
+    shown = lambda page: re.findall(r'id="script-(\d+)"', page)
+
+    holmes = http.get("/story/alpha/script", params={"speaker": "Holmes"}).text
+    narrator = http.get("/story/alpha/script", params={"speaker": "narrator"}).text
+    both = http.get("/story/alpha/script", params={"speaker": ["Holmes", "narrator"]}).text
+    cast = http.get("/story/alpha/cast").text
+    gone = http.get("/story/alpha/script", params={"speaker": "Moriarty"}).text
+
+    assert (shown(holmes), shown(narrator), shown(both)) == (["0"], ["1"], ["0", "1"])
+    assert re.search(r'name="speaker" value="Moriarty" checked', gone) and "Moriarty (not in the cast) ▾" in gone
+    assert 'href="/story/alpha/script">all speakers</a>' in gone
+    assert 'href="/story/alpha/script">clear</a>' in gone
+    assert re.search(r'name="speaker" value="Holmes" checked', holmes) and not re.search(r'value="narrator" checked', holmes)
+    assert "Holmes ▾" in holmes and "narrator (spoken lines)" in holmes
+    assert re.search(r'class="chip[^"]*" href="\?[^"]*speaker=Holmes', holmes)
+    assert 'href="/story/alpha/script?speaker=Holmes"' in cast and "script?q=Holmes" not in cast

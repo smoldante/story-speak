@@ -12,6 +12,7 @@ import ftfy
 from pydantic import BaseModel, ValidationError
 from story_speak.core.glides import ended_glides
 from story_speak.core.record_db import RecordDb, RowKey
+from story_speak.text.script_lines import Paragraph, read_paragraphs
 from story_speak.core.schema import (
     ATTRIBUTED,
     AUDIO,
@@ -64,6 +65,7 @@ from story_speak.core.schema import (
     FolderMeta,
     CleanedParagraph,
     CleanOptions,
+    NEW_STORY_CLEAN_OPTIONS,
     EngineSettings,
     QuestionKind,
     QuestionRecord,
@@ -141,6 +143,7 @@ def import_story(work_root: Path, name: str, text: str, fix_encoding: bool = Fal
         raise ValueError(f"A story named {story.name} already exists. Pick another name.")
     story.work.mkdir(parents=True)
     story.write_format()
+    story.write_clean_options(NEW_STORY_CLEAN_OPTIONS)
     story.write_original(ftfy.fix_text(text, uncurl_quotes=False) if fix_encoding else text)
     return story
 
@@ -372,6 +375,12 @@ class Story(RecordFolder):
 
     def original(self) -> str:
         return self._text(ORIGINAL)
+
+    # The original's paragraphs as clean numbers them, reading script lines or ignoring line breaks as the story's clean
+    # options say.
+    def original_paragraphs(self) -> list[Paragraph]:
+        options = self.clean_options()
+        return read_paragraphs(self.original(), options.script_lines, options.ignore_line_breaks)
 
     def write_original(self, text: str):
         self._put_text(ORIGINAL, text)

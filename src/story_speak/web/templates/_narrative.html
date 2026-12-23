@@ -1,4 +1,4 @@
-{% from "_macros.html" import note_line, tally_line %}{% set base = "/story/" ~ name|urlencode ~ "/lab" %}
+{% from "_macros.html" import note_line, tally_line %}{% from "_icons.html" import needs %}{% set base = "/story/" ~ name|urlencode ~ "/lab" %}
 <div id="narrative" hx-get="{{ base }}/panel" hx-trigger="story-progress[!document.querySelector('#narrative :focus:not(button)')] from:body"
      hx-swap="morph:outerHTML">
   <div class="row">
@@ -23,7 +23,7 @@
       Planning a scene queues them first, or summarize them now.</p>
     <div class="row">
       <button class="small" hx-post="{{ base }}/summarize" hx-target="next .note-slot" hx-swap="innerHTML"
-              title="Summarizes them from their scripts; llama has to be running">Summarize</button>
+              title="Summarizes them from their scripts; llama has to be running">{{ needs("llama") }}Summarize</button>
       <span class="note-slot"></span>
     </div>
   </section>
@@ -97,9 +97,9 @@
         <input class="grow" id="direction-{{ s.id }}" name="direction" value="{{ s.direction }}" aria-label="Direction for scene {{ row.n }}" {{ 'readonly' if busy_scene }}>
         {% if row.progress %}<span class="badge rendering">{{ row.progress }}</span>{% endif %}
         {% if s.turns and not row.written %}<button type="button" class="small primary" hx-post="{{ base }}/scenes/{{ s.id }}/write" hx-confirm="unset"
-                hx-target="#narrative" hx-swap="morph:outerHTML" {{ 'disabled' if busy_scene }} title="The writer writes the turns without text; it has to be running">Write</button>{% endif %}
-        <button class="small" {{ 'disabled' if busy_scene }} title="Llama plans the scene again from this direction">Plan again</button>
-        <button class="small" name="write" value="1" {{ 'disabled' if busy_scene }} title="Plans it again, then writes it">Plan &amp; write</button>
+                hx-target="#narrative" hx-swap="morph:outerHTML" {{ 'disabled' if busy_scene }} title="The writer writes the turns without text; it has to be running">{{ needs("writer") }}Write</button>{% endif %}
+        <button class="small" {{ 'disabled' if busy_scene }} title="Llama plans the scene again from this direction">{{ needs("llama") }}Plan again</button>
+        <button class="small" name="write" value="1" {{ 'disabled' if busy_scene }} title="Plans it again, then writes it">{{ needs("llama") }}{{ needs("writer") }}Plan &amp; write</button>
         <button type="button" class="small danger" hx-post="{{ base }}/scenes/{{ s.id }}/delete" hx-target="#narrative" hx-swap="morph:outerHTML"
                 hx-confirm="Delete scene {{ row.n }} and its turns?" {{ 'disabled' if busy_scene }}>Delete</button>
       </form>
@@ -124,12 +124,12 @@
               <button type="button" class="small" hx-post="{{ base }}/scenes/{{ s.id }}/plan" hx-vals='{"start": "{{ t.id }}"}'
                       hx-include="#direction-{{ s.id }}" hx-target="#narrative" hx-swap="morph:outerHTML" {{ 'disabled' if busy_scene }}
                       hx-confirm="Plan scene {{ row.n }} again from turn {{ loop.index }}, with the direction above? This turn and the ones after it are replaced."
-                      title="Keeps the turns before this one and plans the rest again from the scene's direction; change the direction first to steer it">↺ from here</button>
+                      title="Keeps the turns before this one and plans the rest again from the scene's direction; change the direction first to steer it">{{ needs("llama") }}↺ from here</button>
               <button type="button" class="small" hx-post="{{ base }}/scenes/{{ s.id }}/write" hx-target="#narrative" hx-swap="morph:outerHTML"
-                      {{ 'disabled' if busy_scene }} title="The writer writes this turn's paragraph{{ ' again, replacing it' if t.text }}">{{ "Rewrite" if t.text else "Write" }}</button>
+                      {{ 'disabled' if busy_scene }} title="The writer writes this turn's paragraph{{ ' again, replacing it' if t.text }}">{{ needs("writer") }}{{ "Rewrite" if t.text else "Write" }}</button>
               {% if t.text %}<button type="button" class="small" hx-post="{{ base }}/scenes/{{ s.id }}/write" hx-vals='{"extend": "1"}'
                       hx-target="#narrative" hx-swap="morph:outerHTML" {{ 'disabled' if busy_scene }}
-                      title="The writer carries this paragraph on from where it stops, keeping what's there">Continue</button>{% endif %}
+                      title="The writer carries this paragraph on from where it stops, keeping what's there">{{ needs("writer") }}Continue</button>{% endif %}
               <button type="button" class="small" onclick="copyPrompt('{{ base }}/scenes/{{ s.id }}/prompt/{{ t.id }}', this)"
                       title="Copies what writing this turn sends the writer">Copy prompt</button>
               <button type="button" class="small danger" name="action" value="delete" hx-post="{{ base }}/scenes/{{ s.id }}/turns"
@@ -161,8 +161,8 @@
         <textarea name="direction" rows="2" placeholder="As loosely as you like: “Holmes looks for another way in, maybe the window”"
                   {{ 'disabled' if not can_start }}></textarea></label>
       <div class="row">
-        <button class="primary" name="write" value="1" {{ 'disabled' if not can_start or state.reasons }} title="Llama plans the scene's turns, then the writer writes them; both have to be running">Plan &amp; write</button>
-        <button {{ 'disabled' if not can_start or state.reasons }} title="Llama plans the scene's turns for you to edit before writing">Plan only</button>
+        <button class="primary" name="write" value="1" {{ 'disabled' if not can_start or state.reasons }} title="Llama plans the scene's turns, then the writer writes them; both have to be running">{{ needs("llama") }}{{ needs("writer") }}Plan &amp; write</button>
+        <button {{ 'disabled' if not can_start or state.reasons }} title="Llama plans the scene's turns for you to edit before writing">{{ needs("llama") }}Plan only</button>
         {% if not can_start %}<span class="muted">Write or delete scene {{ scenes|length }} first; each scene carries on from the text before it.</span>{% endif %}
       </div>
     </form>

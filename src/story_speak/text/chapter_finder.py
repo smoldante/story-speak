@@ -6,13 +6,15 @@ from story_speak.core.schema import AttributedParagraph, Cast, ChapterSuggestion
 WINDOW_CHARS = 12000
 OVERLAP_PARAGRAPHS = 3
 PARAGRAPH_MAX_CHARS = 600
-MIN_CHAPTER_PARAGRAPHS = 3
+MIN_CHAPTER_PARAGRAPHS = 10
 
 FIND_CHAPTERS_SYSTEM = """You divide a story into chapters, so a reader can find their way around it and pick up a
 scene later. A new chapter starts where the scene changes: a jump in time ("The next morning", "Weeks later"), a move
 to another place, or a different set of characters once the previous scene has ended. A new speaker in the same
-conversation, or a new paragraph of the same scene, is not a new chapter. Chapters usually run 10 to 60 paragraphs;
-a short story may have only two or three, and a stretch with no scene change has none.
+conversation, or a new paragraph of the same scene, is not a new chapter. Prefer fewer, longer chapters: they usually
+run 10 to 60 paragraphs, a short story may have only two or three, and a stretch with no clear scene change has none.
+When the scene carries on from the chapter already open, it is that chapter: never start one with the same title as
+the chapter before it.
 
 You see a window of the story's numbered paragraphs, with who speaks in each when that's known. For every chapter that
 starts inside the window, give:
@@ -96,9 +98,8 @@ def find_chapters_prompt(window: Window, total: int, cast: Cast | None, speakers
     return f"{cast_text}{context}\n\nParagraphs {window.first} to {window.last} of {total}:\n\n{paragraphs}"
 
 
-# Asks the model about each window in order and joins what it found: starts outside the window are dropped, a start
-# within MIN_CHAPTER_PARAGRAPHS of one already found (the same change seen from two overlapping windows) is dropped,
-# and the first chapter always starts at paragraph 0, as chapters.json requires.
+# Asks the model about each window in order and joins what it found: starts outside the window are dropped, the
+# first chapter always starts at paragraph 0, as chapters.json requires, and the list is tidied (see tidied).
 def find_chapters(client, rows: list[CleanedParagraph], cast: Cast | None, speakers: dict[int, list[str]],
                   progress=lambda n, total: None) -> ChapterSuggestions:
     found: list[ChapterSuggestion] = []
@@ -111,13 +112,24 @@ def find_chapters(client, rows: list[CleanedParagraph], cast: Cast | None, speak
         kept = {r.paragraph for r in window.paragraphs}
         for item in sorted(reply["chapters"], key=lambda item: item["start"]):
             start, title = item["start"], " ".join(item["title"].split())
-            if start not in kept or not title or any(abs(start - f.start) < MIN_CHAPTER_PARAGRAPHS for f in found):
-                continue
-            found.append(ChapterSuggestion(start=start, title=title, reason=" ".join(item["reason"].split())))
+            if start in kept and title:
+                found.append(ChapterSuggestion(start=start, title=title, reason=" ".join(item["reason"].split())))
     found.sort(key=lambda s: s.start)
     opening = spans[0].first if spans else 0
-    if found and found[0].start == opening:
+    if found and found[0].start - opening < MIN_CHAPTER_PARAGRAPHS:
         found[0] = found[0].model_copy(update={"start": 0})
-    elif not found or found[0].start != 0:
+    else:
         found.insert(0, ChapterSuggestion(start=0, title="Opening", reason="start of the story"))
-    return ChapterSuggestions(suggestions=found)
+    return ChapterSuggestions(suggestions=tidied(found))
+
+
+# Suggestions in order with each one dropped that carries on the chapter before it: the same title (overlapping
+# windows naming one scene twice), or a start fewer than MIN_CHAPTER_PARAGRAPHS after the chapter before.
+def tidied(found: list[ChapterSuggestion]) -> list[ChapterSuggestion]:
+    kept: list[ChapterSuggestion] = []
+    for suggestion in found:
+        if kept and (suggestion.title.casefold() == kept[-1].title.casefold()
+                     or suggestion.start - kept[-1].start < MIN_CHAPTER_PARAGRAPHS):
+            continue
+        kept.append(suggestion)
+    return kept

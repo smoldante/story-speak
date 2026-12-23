@@ -1,0 +1,9 @@
+{
+  "voice_library": "",
+  "narrator": {"names": ["Jane", "Jane Eyre", "Miss Eyre"], "description": "Jane Eyre, the governess, telling the story in the first person.", "pronouns": "she"},
+  "characters": [
+    {"name": "Mr. Rochester", "aliases": ["Rochester", "Edward Rochester"], "description": "The master of Thornfield; grim, blunt, sarcastic.", "pronouns": "he"},
+    {"name": "Adèle", "aliases": ["Adele"], "description": "Mr. Rochester's young French ward.", "pronouns": "she"},
+    {"name": "Mrs. Fairfax", "aliases": ["Fairfax"], "description": "The elderly housekeeper.", "pronouns": "she"}
+  ]
+}

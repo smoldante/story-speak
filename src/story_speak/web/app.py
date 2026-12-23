@@ -26,7 +26,7 @@ from story_speak.cast.cast_edits import (
     add_character, copy_cast, fold_into_narrator, merge_into, parse_sampling, remove_character, rename_character, set_color,
     update_speaker,
 )
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -48,11 +48,14 @@ from story_speak.core.profiler import SLOW_REQUEST_SECONDS, slug as profiler_slu
 from story_speak.cast.reviews import REVIEWS, StoryFiles, answer_question, edit_cleaned, settle_questions
 from story_speak.core.schema import (
     BRANCH_SEP, CAST, CHAPTER_SUGGESTIONS, DELIVERIES, EQ_PRESET_NOTES, EVENT_TAGS, NARRATOR, ORIGINAL, PASSES, STORY_AUDIO, UNKNOWN, Answer, AttributedParagraph, Cast, Chapters, CleanOptions, Eq, Narrator,
-    GLIDES, MAX_STRENGTH, NO_EFFECT, Pronunciations, SegmentEdit, SegmentedParagraph, SpanKind, VoiceEffect,
+    GLIDES, MAX_STRENGTH, NO_EFFECT, PRONOUNS, Pronunciations, SegmentEdit, SegmentedParagraph, SpanKind, VoiceEffect,
+    ENGINE_TEXT_PLANS, NEW_STORY_CLEAN_OPTIONS,
 )
-from story_speak.cast.carry_over import carry_script
-from story_speak.cast.script_edits import answer_suggestion, edit_segment, edit_span, is_speech, not_speech, reassign_lines, resplit, set_sound, set_speaker
-from story_speak.text.segment import split_paragraphs
+from story_speak.tools import playground as playground_steps
+from story_speak.cast.carry_over import carry_script, follow_clean_edit
+from story_speak.cast.script_edits import (
+    answer_suggestion, edit_segment, edit_span, is_speech, not_speech, reassign_lines, resplit, set_sound, set_speaker, sound_line,
+)
 from story_speak.web.server import open_story, profiler, root, runner, services, settings
 from story_speak.runtime.services import BIND_HOST_ENV, SERVICES, ServiceBusy
 from story_speak.core.settings import SETTINGS_PATH, save_settings, settings_from_form, settings_problems
@@ -60,12 +63,15 @@ from story_speak.cast.speakers import SPEAKER_CONFIDENCE
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from story_speak.lab.jobs import in_progress, submit_prepare, submit_speak, submit_transcribe, submit_transcribe_clip
 from story_speak.core.store import Branch, RecordFolder, Story, StoryError, VoiceLab, import_story, slug, story_named
-from story_speak.runtime.story_jobs import cleaning, queued_targets, submit_passes
+from story_speak.runtime.story_jobs import attributing, cleaning, queued_targets, submit_passes
 from story_speak.audio.voices import library_voices, voice_library, voice_named_for
 
 HERE = Path(__file__).resolve().parent
 SHUTDOWN_GRACE_SECONDS = 1
 PASS_NAMES = [p.name for p in PASSES if p.on_run_page]
+PASS_SERVICES = {p.name: p.service for p in PASSES if p.service}
+SERVICE_LABELS = {"llama": "llama", "writer": "writer", "chatterbox": "TTS (chatterbox)"}
+assert set(SERVICE_LABELS) == set(SERVICES), "Give every service in services.SERVICES a label in SERVICE_LABELS."
 FRESH_PASSES = {"clean", "cast", "attribute", "chunk"}
 TAB_PASSES = {"clean": "clean", "segments": "segment", "cast": "cast", "script": "attribute", "chunks": "chunk", "output": "render"}
 ERROR_TITLES = {400: "Bad request", 404: "Not found", 409: "Conflict", 422: "Missing or bad values", 500: "Something broke"}
@@ -128,7 +134,7 @@ def static_url(name: str) -> str:
 
 # A link's query, leaving out empty values and page 1 (the default); chapter 1 and other values of 1 stay.
 def query_string(params: dict) -> str:
-    return urlencode({k: v for k, v in params.items() if v not in (None, "") and not (k == "page" and v in (1, "1"))})
+    return urlencode({k: v for k, v in params.items() if v not in (None, "", []) and not (k == "page" and v in (1, "1"))}, doseq=True)
 
 
 # What a story page shows of a branch above its tabs: its title, the parent and chapter it follows; None for a story.
@@ -164,7 +170,9 @@ templates.env.globals.update(
     story_picker=lambda: views.story_picker(root()), branch_header=branch_header, duration=views.duration,
     media_url=media_url, static_url=static_url, preview_lines=lab_views.PREVIEW_LINES, speaker_color=speaker_color, deliveries=DELIVERIES, event_tags=EVENT_TAGS, glides=GLIDES, tabs=views.TABS,
     passes=PASS_NAMES, fresh_passes=FRESH_PASSES, tab_passes=TAB_PASSES, confidence_threshold=SPEAKER_CONFIDENCE,
+    pass_services=PASS_SERVICES, service_labels=SERVICE_LABELS,
     built_in=views.BUILT_IN, same_voice=views.SAME_VOICE, narrator=NARRATOR, unknown=UNKNOWN, max_pause=MAX_PAUSE_SECONDS,
+    inline_diff=views.inline_diff, pronoun_choices=PRONOUNS,
 )
 templates.env.filters["qs"] = query_string
 templates.env.filters["slug"] = slug
@@ -405,11 +413,12 @@ def lab_use_script(request: Request, name: str):
 # One tab of one story; every tab is a real URL, so refreshes, links and the back button keep their place.
 @app.get("/story/{name}/{tab}", response_class=HTMLResponse)
 def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1", topic: str = "", show: str = "",
-              state: str = "", at: int | None = None, chapter: str = ""):
+              state: str = "", at: int | None = None, chapter: str = "", speaker: list[str] = Query([])):
     if tab not in views.TABS:
         raise HTTPException(404, f"No tab “{tab}”. Use one of: {', '.join(views.TABS)}.")
     story = open_story(name)
     q, show, state, chapter = ("", "", "", "") if at is not None else (q.strip(), show, state, chapter.strip())
+    speaker = [] if at is not None else [s for s in speaker if s]
     try:
         within = views.chapter_filter(story, chapter)
     except ValueError as e:
@@ -429,7 +438,7 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
         around = views.clean_neighbours(story, [r.paragraph for r in shown.items]) if show else {}
         context.update(page=shown, diffs=[views.clean_sides(r) for r in shown.items], around=around,
                        chapter_at=views.chapter_starts(story), show=show, flagged=flagged,
-                       tone_exclamations=story.clean_options().tone_exclamations, cleaning=cleaning(runner, story.name))
+                       options=story.clean_options(), cleaning=cleaning(runner, story.name))
     elif tab == "segments":
         cards = views.paragraph_cards(story)
         changed_at = views.voice_changes_by_paragraph(story)
@@ -445,14 +454,16 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
         context.update(cast_context(story))
     elif tab == "script":
         show = "review" if show == "review" else ""
-        rows = [r for r in views.script_rows(story, q) if segments is None or r.paragraph in segments]
+        rows = [r for r in views.script_rows(story, q, set(speaker)) if segments is None or r.paragraph in segments]
         to_review = views.script_to_review(story, rows)
         flagged = [r.paragraph for r in rows if r.paragraph in to_review]
         context.update(
+            speaker=speaker, speaker_options=views.script_speaker_options(story, speaker),
             page=paged([r for r in rows if r.paragraph in to_review] if show else rows), show=show, to_review=len(to_review),
             first_review=flagged[0] if flagged else None, next_review=dict(zip(flagged, flagged[1:])),
             speakers=views.speakers_of(views.cast_of(story)), chapter_at=views.chapter_segment_starts(story),
             unattributed=format_numbers(set(story.unattributed())),
+            attributing=attributing(runner, story),
             **views.script_line_marks(story),
         )
     elif tab == "chunks":
@@ -516,6 +527,7 @@ def save_speaker(
     request: Request, name: str, speaker: str, voice: str = Form(...), names: str = Form(""), description: str = Form(""),
     temperature: str = Form(""), top_p: str = Form(""), top_k: str = Form(""), repetition_penalty: str = Form(""),
     dialogue_voice: str = Form(views.SAME_VOICE), base_effect: str = Form(NO_EFFECT), base_strength: float = Form(0),
+    narration_effect: str = Form(NO_EFFECT), narration_strength: float = Form(0), pronouns: str = Form(""),
 ):
     story = open_story(name)
     try:
@@ -523,7 +535,8 @@ def save_speaker(
         voice_choice = None if voice == views.BUILT_IN else voice
         speaking_choice = None if dialogue_voice == views.SAME_VOICE else dialogue_voice
         story.write_cast(update_speaker(story.cast(), speaker, voice_choice, names, description, sampling, speaking_choice,
-                                        base_effect, base_strength))
+                                        base_effect, base_strength, narration_effect=narration_effect,
+                                        narration_strength=narration_strength, pronouns=pronouns))
         note = ("ok", f"Saved {speaker}. Voice and sampling changes show up as outdated chunks to re-render.")
     except ValueError as e:
         note = ("error", str(e))
@@ -744,9 +757,8 @@ def save_clean(request: Request, name: str, paragraph: int, choice: str = Form("
         edit_cleaned(story, paragraph, Answer(choice=choice, text=text if choice == "e" else None))
     except ValueError as e:
         return clean_card_page(request, story, name, paragraph, ("error", str(e)), editing=True)
-    if choice == "a":
-        return tell_edited(clean_card_page(request, story, name, paragraph, ("ok", "Accepted; its flags are cleared.")))
-    note = ("ok", "Saved. Run segment, then attribute, to carry it through.")
+    followed = follow_clean_edit(story)
+    note = ("ok", " ".join(filter(None, ["Accepted; its flags are cleared." if choice == "a" else "Saved.", followed])))
     return tell_edited(clean_card_page(request, story, name, paragraph, note))
 
 
@@ -820,6 +832,12 @@ def save_suggestion_answer(request: Request, name: str, span_id: str, take: str 
 
 
 # Sets, changes or clears ("" tag) the sound before or after one line.
+# Makes a narration line a character's sound in their voice, changes the sound, or with no sound reads it again.
+@app.post("/story/{name}/script/{span_id}/sound-line", response_class=HTMLResponse)
+def save_sound_line(request: Request, name: str, span_id: str, speaker: str = Form(""), tag: str = Form("")):
+    return save_line_edit(request, name, span_id, lambda row: sound_line(row, span_id, speaker, tag))
+
+
 @app.post("/story/{name}/script/{span_id}/sound", response_class=HTMLResponse)
 def save_sound(request: Request, name: str, span_id: str, side: str = Form(...), tag: str = Form("")):
     return save_line_edit(request, name, span_id, lambda row: set_sound(row, span_id, side, tag))
@@ -896,6 +914,36 @@ def segment_row(story: Story, name: str, paragraph: int) -> SegmentedParagraph:
     if row is None:
         raise HTTPException(404, f"No paragraph {paragraph} in {name}. Run segment first.")
     return row
+
+
+# One segment paragraph's records as stored now, for its {} modal: segment's split, then your hand edit if it has one.
+@app.get("/story/{name}/paragraphs/{paragraph}/raw", response_class=HTMLResponse)
+def segment_raw(request: Request, name: str, paragraph: int):
+    story = open_story(name)
+    edit = story.segment_edits().get(paragraph)
+    records = [(f"Segment, paragraph {paragraph}", segment_row(story, name, paragraph))]
+    records += [("Your edit, which attribute reads instead", edit)] if edit else []
+    return render_page(request, "_raw_records.html", records=records)
+
+
+# One paragraph's script record as stored now, for its {} modal, so edits made since the page loaded show.
+@app.get("/story/{name}/script/{paragraph}/raw", response_class=HTMLResponse)
+def script_raw(request: Request, name: str, paragraph: int):
+    row = next((r for r in open_story(name).attributed() if r.paragraph == paragraph), None)
+    if row is None:
+        raise HTTPException(404, f"No script for paragraph {paragraph} in {name}. Run attribute first.")
+    return render_page(request, "_raw_records.html", records=[(f"Script, paragraph {paragraph}", row)])
+
+
+# Where the cast pass found a character, for the "found in" modal on their card: the cleaned text it read, as stored
+# now, with their names, the line it quoted and the paragraph that line matched marked.
+@app.get("/story/{name}/cast/{speaker}/found", response_class=HTMLResponse)
+def cast_found(request: Request, name: str, speaker: str):
+    story = open_story(name)
+    character = next((c for c in story.cast().characters if c.name == speaker), None)
+    if character is None or character.found_in is None:
+        raise HTTPException(404, f"{speaker} has no paragraph the cast pass found them in. Run cast again to find one.")
+    return render_page(request, "_cast_found.html", name=name, **views.cast_found(story, character))
 
 
 def paragraph_card(request: Request, story: Story, name: str, paragraph: int, note=None, editing: str = "") -> HTMLResponse:
@@ -1061,11 +1109,22 @@ def save_render_options(name: str, retry: str | None = Form(None)):
                         'number, or trim its pauses if that was the problem.</span>')
 
 
-# Turns toning down exclamation marks on or off for this story's clean pass.
+# Sets this story's clean options: copy-editing prose with the model, toning down exclamation marks, reading script
+# lines, and ignoring line breaks.
 @app.post("/story/{name}/clean-options", response_class=HTMLResponse)
-def save_clean_options(name: str, tone_exclamations: str | None = Form(None)):
+def save_clean_options(name: str, tone_exclamations: str | None = Form(None), copy_edit: str | None = Form(None),
+                       script_lines: str | None = Form(None), ignore_line_breaks: str | None = Form(None)):
     story = open_story(name)
-    story.write_clean_options(CleanOptions(tone_exclamations=tone_exclamations is not None))
+    before = story.clean_options()
+    after = CleanOptions(tone_exclamations=tone_exclamations is not None, copy_edit=copy_edit is not None,
+                         script_lines=script_lines is not None, ignore_line_breaks=ignore_line_breaks is not None)
+    story.write_clean_options(after)
+    if before.ignore_line_breaks != after.ignore_line_breaks:
+        return HTMLResponse('<span class="note ok">Saved. The original splits into paragraphs differently now, so most '
+                            'paragraph numbers change; run clean to clean the paragraphs that moved.</span>')
+    if before.script_lines != after.script_lines:
+        return HTMLResponse('<span class="note ok">Saved. The original splits into paragraphs differently now, so numbers '
+                            'after the first script line can shift; run clean to clean the paragraphs that moved.</span>')
     redo = len(story.recleanable())
     if not redo:
         return HTMLResponse('<span class="note ok">Saved.</span>')
@@ -1195,11 +1254,13 @@ def save_pronunciations(request: Request, name: str, respellings: str = Form("")
     return response
 
 
-# Queues attribute for just these paragraphs, leaving the rest of the script as it is.
+# Queues attribute for just these paragraphs, or from start to the end, leaving the rest of the script as it is.
 @app.post("/story/{name}/reattribute", response_class=HTMLResponse)
-def reattribute(name: str, paragraphs: str = Form("")):
+def reattribute(name: str, paragraphs: str = Form(""), start: str = Form("")):
     story = open_story(name)
     numbers = [row.paragraph for row in story.segments()]
+    if start.strip():
+        paragraphs = f"{start.strip()}-{max(numbers, default=0)}"
     if not paragraphs.strip():
         return HTMLResponse('<span class="note error">Type the paragraph numbers to re-attribute, e.g. 3, 9-12.</span>')
     try:
@@ -1277,7 +1338,7 @@ def edit_chapters(request: Request, name: str, action: str = Form(...), start: i
                   blurb: str = Form(""), beats: str = Form("")):
     story = open_story(name)
     edits: dict[str, Callable[[], Chapters]] = {
-        "suggest": lambda: suggest_chapters(split_paragraphs(story.original())),
+        "suggest": lambda: suggest_chapters([p.text for p in story.original_paragraphs()]),
         "merge": lambda: merge_with_previous(story.chapters(), start),
         "split": lambda: start_chapter(story.chapters(), start),
         "title": lambda: rename_chapter(story.chapters(), start, title),
@@ -1449,10 +1510,6 @@ def services_page(request: Request, story: str = ""):
                        services=[service_view(name) for name in SERVICES])
 
 
-SERVICE_LABELS = {"llama": "llama", "writer": "writer", "chatterbox": "TTS (chatterbox)"}
-assert set(SERVICE_LABELS) == set(SERVICES), "Give every service in services.SERVICES a label in SERVICE_LABELS."
-
-
 # The nav's Services chip: an icon for each service that's up or starting, polled by base.html.
 @app.get("/nav/services", response_class=HTMLResponse)
 def service_icons(request: Request):
@@ -1551,6 +1608,77 @@ def databases_page(request: Request):
     folders = db_views.record_folders(root(), Path(settings().voices))
     return render_page(request, "databases.html", name=None,
                        databases=[db_views.database_summary(kind, folder) for kind, folder in folders])
+
+
+PLAYGROUND_BOXES = ("original", "cleaned", "segments", "script", "cast")
+
+
+def playground_page(request: Request, template: str, boxes: dict, options: CleanOptions, engine: str, story: str = "",
+                    paragraphs: str = "", chunks=None, notes=(), error: str = "") -> HTMLResponse:
+    return render_page(request, template, name=None, boxes=boxes, options=options, engine=engine, engines=list(ENGINE_TEXT_PLANS),
+                       story=story, paragraphs=paragraphs, chunks=chunks, notes=notes, error=error,
+                       stories=views.story_picker(root()),
+                       segment_rows=playground_steps.preview(boxes["segments"], SegmentedParagraph),
+                       script_rows=playground_steps.preview(boxes["script"], AttributedParagraph))
+
+
+# Pasted text through clean, segment, attribute and chunk one step at a time, each box editable, for debugging a case.
+# A story's segment paragraphs, or the ones an original paragraph became, come in already loaded (the cards' ⚑).
+@app.get("/debug/playground", response_class=HTMLResponse)
+def playground(request: Request, story: str = "", paragraphs: str = "", original: int | None = None):
+    boxes, options, engine = dict.fromkeys(PLAYGROUND_BOXES, ""), NEW_STORY_CLEAN_OPTIONS, next(iter(ENGINE_TEXT_PLANS))
+    if not story:
+        return playground_page(request, "playground.html", boxes, options, engine)
+    try:
+        opened = open_story(story)
+        engine = opened.render_settings().engine
+        if original is not None:
+            boxes, options, paragraphs = playground_steps.load_original(opened, original)
+        else:
+            numbers = parse_numbers(paragraphs, 0, 10**6, "paragraph")
+            boxes, options = playground_steps.load(opened, min(numbers), max(numbers))
+    except (ValueError, StoryError, HTTPException) as e:
+        detail = e.detail if isinstance(e, HTTPException) else str(e)
+        return playground_page(request, "playground.html", boxes, options, engine, story, paragraphs, error=str(detail))
+    return playground_page(request, "playground.html", boxes, options, engine, story, paragraphs)
+
+
+# Runs one step on the boxes as they are and gives the form back with the step's box filled; "load" fills every box
+# from a story's paragraphs.
+@app.post("/debug/playground", response_class=HTMLResponse)
+def playground_step(
+    request: Request, step: str = Form(...), original: str = Form(""), cleaned: str = Form(""), segments: str = Form(""),
+    script: str = Form(""), cast: str = Form(""), copy_edit: bool = Form(False), script_lines: bool = Form(False),
+    tone_exclamations: bool = Form(False), ignore_line_breaks: bool = Form(False), engine: str = Form(""),
+    story: str = Form(""), paragraphs: str = Form(""),
+):
+    boxes = {"original": original, "cleaned": cleaned, "segments": segments, "script": script, "cast": cast}
+    options = CleanOptions(copy_edit=copy_edit, script_lines=script_lines, tone_exclamations=tone_exclamations,
+                           ignore_line_breaks=ignore_line_breaks)
+    models = playground_steps.Models(settings().llm_url, settings().llm_model)
+    chunks, notes = None, []
+    try:
+        if step == "load":
+            numbers = parse_numbers(paragraphs, 0, 10**6, "paragraph")
+            loaded, options = playground_steps.load(open_story(story), min(numbers), max(numbers))
+            boxes.update(loaded)
+        elif step == "clean":
+            result = playground_steps.clean(original, options, models)
+            boxes["cleaned"], notes = result.text, result.notes
+        elif step == "segment":
+            boxes["segments"] = playground_steps.segment(cleaned).text
+        elif step in ("attribute-rules", "attribute-model"):
+            result = playground_steps.attribute(segments, playground_steps.cast_from(cast),
+                                                models if step == "attribute-model" else None)
+            boxes["script"], notes = result.text, result.notes
+        elif step == "chunk":
+            chunks = playground_steps.chunk(script, engine)
+        else:
+            raise playground_steps.PlaygroundError(f"No step {step}.")
+    except (ValueError, StoryError, HTTPException) as e:
+        detail = e.detail if isinstance(e, HTTPException) else str(e)
+        return playground_page(request, "_playground.html", boxes, options, engine, story, paragraphs, error=str(detail))
+    return playground_page(request, "_playground.html", boxes, options, engine, story, paragraphs, chunks, notes)
 
 
 def record_folder(kind: str, name: str) -> RecordFolder:
@@ -1692,7 +1820,7 @@ async def preview_effect_draft(request: Request):
     return HTMLResponse(f'<audio controls autoplay src="{media_url(heard)}" data-keep="{escape(str(form.get("sample", "")))}"></audio>')
 
 
-# Saves the draft over the effect it was opened on (or as a new one), refusing a rename while stories use the old name.
+# Saves the draft over the effect it was opened on (or as a new one); a rename carries through to every story using it.
 @app.post("/effects/save", response_class=HTMLResponse)
 async def save_effect_draft(request: Request):
     form = await request.form()
@@ -1702,13 +1830,11 @@ async def save_effect_draft(request: Request):
     except ValueError as e:
         return HTMLResponse(f'<p class="note error">{e}</p>', status_code=422)
     try:
-        users = effects_views.effect_users(Path(settings().work_root), original) if original and draft.name != original else []
-        if users:
-            raise ValueError(f"{original} is in use ({'; '.join(users)}), so it can't be renamed. Save it under its name, "
-                             "or make a copy with the new name.")
         save_library(save_effect(load_library(), draft, original))
     except ValueError as e:
         return effect_editor(request, draft, original, ("error", str(e)))
+    if original and draft.name != original:
+        effects_views.rename_effect_in_stories(Path(settings().work_root), original, draft.name)
     response = HTMLResponse("")
     response.headers["HX-Redirect"] = f"/effects?edit={quote(draft.name)}"
     return response

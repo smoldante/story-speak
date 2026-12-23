@@ -1,2 +1,2 @@
 {% from "_icons.html" import icon %}
-{%- for service, status in states.items() if status != "stopped" %}<span class="service {{ status }}" role="img" aria-label="{{ service_labels[service] }} {{ status }}" title="{{ service_labels[service] }} {{ status }}">{{ icon(service) }}</span>{% endfor %}
+{%- for service, status in states.items() if status != "stopped" %}<span class="service {{ status }}" data-service="{{ service }}" role="img" aria-label="{{ service_labels[service] }} {{ status }}" title="{{ service_labels[service] }} {{ status }}">{{ icon(service) }}</span>{% endfor %}

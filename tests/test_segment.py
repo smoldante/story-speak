@@ -1,4 +1,5 @@
-from story_speak.text.segment import split_paragraphs, split_spans
+from story_speak.text.segment import reflow_paragraphs, split_paragraphs, split_spans
+from story_speak.text.script_lines import read_paragraphs
 
 
 def spans_of(paragraph):
@@ -14,6 +15,22 @@ def test_interrupted_dialogue_alternates_with_attribution():
         ("dialogue", "how are you?"),
     ]
     assert [s.id for s in spans] == ["p3s0", "p3s1", "p3s2"]
+
+
+# Catches a stage action the author put in parentheses inside a quote ("chess (She smiled…), but") read aloud in the
+# speaker's voice, or a spoken aside in parentheses ("(well, sort of)") taken out of the speech.
+def test_a_parenthetical_action_inside_a_quote_is_narration_but_a_spoken_aside_is_not():
+    assert spans_of('She said, "I used to be awful at chess (She smiled while setting out the board), '
+                    'but I practised all winter!"') == [
+        ("narration", "She said,"),
+        ("dialogue", "I used to be awful at chess"),
+        ("narration", "She smiled while setting out the board"),
+        ("dialogue", "but I practised all winter!"),
+    ]
+    assert spans_of('"Fine (Ann rolled her eyes). Go."') == [
+        ("dialogue", "Fine"), ("narration", "Ann rolled her eyes"), ("dialogue", "Go.")]
+    assert spans_of('"I went (well, sort of) to the store. (Maybe not.)"') == [
+        ("dialogue", "I went (well, sort of) to the store. (Maybe not.)")]
 
 
 def test_unclosed_quote_runs_to_paragraph_end():
@@ -44,6 +61,17 @@ def test_quoted_term_may_end_with_the_sentence_stop():
         ("dialogue", "Fine."),
         ("dialogue", "Stop."),
         ("narration", "She left."),
+    ]
+
+
+# Catches a short unpunctuated line opening the paragraph or a sentence ("Umm" I stalled.) left in the narration as a
+# quoted term.
+def test_a_bare_quote_opening_a_sentence_is_a_line():
+    assert spans_of('“Umm” I stalled. He waited. “Well” I said.') == [
+        ("dialogue", "Umm"),
+        ("narration", "I stalled. He waited."),
+        ("dialogue", "Well"),
+        ("narration", "I said."),
     ]
 
 
@@ -83,6 +111,88 @@ def test_a_lone_blank_line_does_not_make_blank_lines_the_separator():
     ]
 
     assert split_paragraphs("The Client\n\n" + "\n".join(lines)) == ["The Client", *lines]
+
+
+BADLY_WRAPPED = """\
+“Hold on, Marta, before we go any further shouldn’t we think this
+over I mean
+with the weather turning and all it isn’t”
+“Tomas, you signed the papers and I want this more than anything
+so just look
+at the boat! she is one of a kind,
+and she is ours!”
+Marta ran a hand along the rail probably seeing the money in it
+more than
+the boat that floated there.
+“that’s settled then”
+"""
+BADLY_WRAPPED_PARAGRAPHS = [
+    "“Hold on, Marta, before we go any further shouldn’t we think this over I mean with the weather turning and all it isn’t”",
+    "“Tomas, you signed the papers and I want this more than anything so just look at the boat! she is one of a kind, and she is ours!”",
+    "Marta ran a hand along the rail probably seeing the money in it more than the boat that floated there.",
+    "“that’s settled then”",
+]
+
+
+# Catches badly wrapped text (lines broken short mid-sentence, quotes with no closing stop) running two speakers into
+# one paragraph when it reads as hard-wrapped, or splitting at every line break when the story's other, unwrapped
+# paragraphs turn wrap detection off.
+def test_badly_wrapped_lines_join_mid_sentence_and_split_between_speakers():
+    unwrapped = "Marta had spent the whole winter in the boatyard, sanding and painting and arguing with anyone who would listen. " * 2
+
+    assert split_paragraphs(BADLY_WRAPPED) == BADLY_WRAPPED_PARAGRAPHS
+    assert split_paragraphs(f"{unwrapped}\n" * 20 + BADLY_WRAPPED)[20:] == BADLY_WRAPPED_PARAGRAPHS
+
+
+# Catches a line that starts with punctuation (", more words") being left as a paragraph of its own.
+def test_a_line_starting_with_punctuation_joins_the_one_before():
+    raw = "Marta checked the ropes\ntwice over\nagain\n, and then once more\nfor luck.\nTomas waited on the dock."
+
+    assert split_paragraphs(raw) == ["Marta checked the ropes twice over again , and then once more for luck.",
+                                     "Tomas waited on the dock."]
+
+
+TIDE = "The tide went out."
+
+
+# Catches the ignore-line-breaks reading keeping any line break, not starting a paragraph where one speaker's quote
+# hands over to the next, splitting a speaker's line from its tag or beat, a quote, or "Mr.", or letting narration
+# run past REFLOW_MAX_SENTENCES sentences.
+def test_ignoring_line_breaks_reads_sentences_and_keeps_quotes_whole():
+    raw = ("Marta ran a hand\nalong the rail.\n“Is she\nready? Is she really?” she\nasked. “Nearly,”\n\n“Then we\nsail at dawn.”\n"
+           "“5\" of rain\nsays otherwise.” Mr.\nTomas shrugged.\n" + f"{TIDE}\n" * 16 + "“Fine.”")
+
+    paragraphs = reflow_paragraphs(raw)
+
+    assert paragraphs == [
+        "Marta ran a hand along the rail. “Is she ready? Is she really?” she asked. “Nearly,”",
+        "“Then we sail at dawn.”",
+        '“5" of rain says otherwise.” Mr. Tomas shrugged. ' + " ".join([TIDE] * 4),
+        " ".join([TIDE] * 6),
+        " ".join([TIDE] * 6),
+        "“Fine.”",
+    ]
+    assert [p.text for p in read_paragraphs(raw, script_lines=True, ignore_line_breaks=True)] == paragraphs
+
+
+# Catches a quote that never closes swallowing the rest of the story as one paragraph: a new curly quote opening starts
+# a paragraph, and a straight quote still open after REFLOW_RUNAWAY_SENTENCES sentences is given up on.
+def test_ignoring_line_breaks_gives_up_on_a_quote_that_never_closes():
+    curly = reflow_paragraphs("“Hold on, she said. Tomas waited. “Fine.” Marta nodded.")
+    runaway = reflow_paragraphs('Marta said "wait. ' + " ".join([TIDE] * 30))
+
+    assert curly == ["“Hold on, she said. Tomas waited.", "“Fine.” Marta nodded."]
+    assert [p.count(TIDE) for p in runaway] == [25, 5]
+
+
+# Catches a closing quote whose opener was missed being cut off after its sentence into a paragraph of its own, or
+# read as opening a quote that swallows the next speaker.
+def test_ignoring_line_breaks_keeps_a_stray_closing_quote_with_its_sentence():
+    straight = reflow_paragraphs(" ".join([TIDE] * 5) + ' Done." "Next," she said.')
+    curly = reflow_paragraphs(" ".join([TIDE] * 5) + " Done.” “Next,” she said.")
+
+    assert straight == [" ".join([TIDE] * 5) + ' Done."', '"Next," she said.']
+    assert curly == [" ".join([TIDE] * 5) + " Done.”", "“Next,” she said."]
 
 
 HARD_WRAPPED = """\

@@ -28,6 +28,7 @@
         ("Services", "services", "/services" ~ for_story, "/services"),
         ("Profiling", "profiling", "/profiling", "/profiling"),
         ("Databases", "databases", "/debug/db", "/debug/db"),
+        ("Playground", "playground", "/debug/playground", "/debug/playground"),
         ("Settings", "settings", "/settings" ~ for_story, "/settings"),
       ] %}
       {% set open = request.url.path.startswith(prefix) %}

@@ -82,8 +82,18 @@ class CleanedParagraph(Record):
 
 # How clean rewrites this story, set on the Clean tab: tone_exclamations keeps "!" only where a line is really shouted,
 # for authors who end most sentences with one.
+# How clean reads a story: copy_edit has the model rewrite each prose paragraph, script_lines reads stretches written as
+# a script one line per paragraph, and ignore_line_breaks reads a badly broken text as one stream, finding paragraphs
+# from its quotes (script lines need line breaks, so it turns them off). The defaults are how stories from before these
+# options were cleaned, so they keep their paragraphs; a story taken in now starts from NEW_STORY_CLEAN_OPTIONS.
 class CleanOptions(Record):
     tone_exclamations: bool = False
+    copy_edit: bool = True
+    script_lines: bool = False
+    ignore_line_breaks: bool = Field(default=False, exclude_if=lambda on: not on)
+
+
+NEW_STORY_CLEAN_OPTIONS = CleanOptions(copy_edit=False, script_lines=True)
 
 
 # Spans saved while dramatize existed carry `generated`; the feature is gone, so it's dropped on reading.
@@ -143,28 +153,39 @@ class SamplingOverride(Record):
         return default.model_copy(update=self.model_dump(exclude_none=True))
 
 
+Pronoun = Literal["", "he", "she", "they"]
+PRONOUNS: tuple[Pronoun, ...] = ("", "he", "she", "they")
+
+
 class Character(Record):
     name: str
     aliases: list[str] = []
     description: str = ""
+    pronouns: Pronoun = Field(default="", exclude_if=lambda pronoun: not pronoun)
     voice: str | None = None
     sampling: SamplingOverride = SamplingOverride()
     base_effect: str = NO_EFFECT
     base_strength: float = Field(default=0, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-f]{6}$", exclude_if=lambda color: color is None)
     found_in: int | None = Field(default=None, exclude_if=lambda paragraph: paragraph is None)
+    found_line: str = Field(default="", exclude_if=lambda line: not line)
+    found_window: list[int] = Field(default=[], exclude_if=lambda window: not window)
 
 
-# A first-person narrator can speak their quoted lines in dialogue_voice; None speaks them in the narration voice.
-# base_effect, like every narrator effect, only reaches the lines they speak.
+# The narrator's narration (voice, narration_effect) and speaking (dialogue_voice, base_effect) are set apart: a
+# first-person narrator's quoted lines take dialogue_voice, None meaning the narration voice, and base_effect and their
+# ♪ voice changes only reach those lines. Narration is heard through narration_effect alone.
 class Narrator(Record):
     names: list[str] = []
     description: str = ""
+    pronouns: Pronoun = Field(default="", exclude_if=lambda pronoun: not pronoun)
     voice: str | None = None
     dialogue_voice: str | None = None
     sampling: SamplingOverride = SamplingOverride()
     base_effect: str = NO_EFFECT
     base_strength: float = Field(default=0, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
+    narration_effect: str = NO_EFFECT
+    narration_strength: float = Field(default=0, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
 
 
 # voice_library is relative to the story's work folder, so a story and its voices can move together.
@@ -235,9 +256,19 @@ class Chunk(Record):
 
 # One audio transform in an effect's chain, with each parameter's value at full strength (audio.effects.TRANSFORMS
 # names the parameters, their ranges and which ones strength scales).
+# One step of an effect, run at base + follows × the effect's strength: follows 0 with a base is a fixed change, the
+# default (follows 1, base 0) scales with strength. A stack step runs the whole effect named in effect, its steps' own
+# follows and base applied on top of this step's.
 class EffectStep(Record):
-    transform: Transform
+    transform: Transform | Literal["stack"]
     params: dict[str, float] = {}
+    follows: float = Field(default=1, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
+    base: float = Field(default=0, ge=-MAX_STRENGTH, le=MAX_STRENGTH)
+    effect: str = Field(default="", exclude_if=lambda effect: not effect)
+
+    # The strength this step runs at when its effect is at strength.
+    def at(self, strength: float) -> float:
+        return self.base + self.follows * strength
 
 
 # A named voice effect: an ordered chain of transforms that strength scales from nothing (0) to as written (1), and on

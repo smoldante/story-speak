@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import jump_links, speaker_label, carry_button %}
+{% from "_macros.html" import jump_links, speaker_label, carry_button %}{% from "_icons.html" import needs %}
 {% block content %}
 {% set base = "/story/" ~ name|urlencode %}
 {% set clean_row = row %}
@@ -33,7 +33,7 @@
   {% else %}
     {% if to_attribute %}<span class="badge warn">to attribute again</span> paragraph {{ to_attribute }}
       <button class="small" hx-post="{{ base }}/reattribute" hx-vals='{"paragraphs": "{{ to_attribute }}"}' hx-target="next .note-slot" hx-swap="innerHTML"
-              title="Attributes just {{ to_attribute }} again; llama has to be running">Attribute</button>
+              title="Attributes just {{ to_attribute }} again; llama has to be running">{{ needs("llama") }}Attribute</button>
       {{ carry_button(name, class="small", paragraphs=to_attribute) }}{% endif %}
     {% if to_chunk %}<span class="badge fallback">script changed since chunking</span> paragraph {{ to_chunk }}
       <button class="small" hx-post="{{ base }}/run/chunk" hx-target="next .note-slot" hx-swap="innerHTML"

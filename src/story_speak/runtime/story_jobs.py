@@ -118,6 +118,16 @@ def cleaning(runner: JobRunner, story: str) -> set[int]:
     return {int(target) for target in queued_targets(runner, story, "clean")}
 
 
+# The segment paragraph this story's running attribute step is working on, from its progress, or None.
+def attributing(runner: JobRunner, story: Story) -> int | None:
+    job = next((j for j in runner.jobs if j.scope == "story" and j.subject == story.name and j.status == "running"
+                and j.current == "attribute" and j.progress and j.progress.step == "Paragraph"), None)
+    if job is None or job.progress is None:
+        return None
+    segments = story.script_segments()
+    return segments[job.progress.n - 1].paragraph if 0 < job.progress.n <= len(segments) else None
+
+
 # The paragraphs a clean step was named to clean again; a whole-story clean names none.
 def clean_targets(story: Story, options: dict) -> tuple[str, ...]:
     if not options.get("only"):
