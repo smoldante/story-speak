@@ -665,7 +665,8 @@ class RenderPlan:
         return StoryRenderer(self.story, self.settings, None, self.retry).to_generate(self.chunks, self.clips, self.only)
 
 
-# What a render run with these arguments works on, refusing a story whose chunks or voices aren't ready.
+# What a render run with these arguments works on, refusing a story whose chunks or voices aren't ready. A line sheet's
+# lines are heard apart, so each starts from the reference clip whatever the continuity asked for.
 def render_plan(args) -> RenderPlan:
     from story_speak.audio.render import parse_chunk_numbers
 
@@ -676,7 +677,8 @@ def render_plan(args) -> RenderPlan:
         raise SystemExit(f"The script changed in paragraphs {format_numbers(set(unchunked))} since chunking, so the chunks "
                          "would say old lines or use a speaker who has left the cast. Run chunk first.")
     sampling = Sampling(temperature=args.temperature, top_p=args.top_p, top_k=args.top_k, repetition_penalty=args.repetition_penalty)
-    settings = ChatterboxTurbo(continuity=args.continuity, seed=args.seed, sampling=sampling)
+    continuity = "fixed" if story.line_sheet() else args.continuity
+    settings = ChatterboxTurbo(continuity=continuity, seed=args.seed, sampling=sampling)
     limit = ENGINE_TEXT_PLANS[settings.engine].max_chars
     if plan.text_plan.max_chars > limit:
         raise SystemExit(f"Chunks go up to {plan.text_plan.max_chars} characters but {settings.engine} takes {limit}. Rerun chunk.")
@@ -744,6 +746,26 @@ def run_render(args):
     denoise = story.render_options().denoise if args.denoise is None else args.denoise
     assemble(chunks, heard(story, chunks, paths, denoise), story.path(STORY_AUDIO))
     print(f"Wrote {story.path(STORY_AUDIO)}")
+
+
+# Makes a story from a line sheet, or brings one made from an earlier sheet up to date, ready to chunk and render.
+def run_import_lines(args):
+    from story_speak.line_sheets import import_lines, read_line_sheet
+
+    story = import_lines(Story(args.work), read_line_sheet(args.sheet), args.voices, args.voice)
+    sheet = story.line_sheet()
+    print(f"{len(sheet.lines)} lines for {sheet.speaker} in {story.name}, voice {story.cast().characters[0].voice or 'built-in'}")
+
+
+def run_export_lines(args):
+    from story_speak.line_sheets import export_lines
+
+    report = export_lines(story_at(args.work), args.folder)
+    print(f"Wrote {report.written} lines to {args.folder}")
+    for label, ids in [("No current audio, so left out", report.unspoken), ("Kept a take that failed a check; listen to it", report.broken),
+                       ("Removed, as no line has them now", report.removed)]:
+        if ids:
+            print(f"{label} ({len(ids)}): {', '.join(ids)}")
 
 
 def report_voice_fallbacks(resolved: list):
@@ -962,6 +984,18 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     render.add_argument("--ask-timeout", type=float, default=120)
     add_services_argument(render)
     render.set_defaults(run=run_render)
+
+    sheet = passes.add_parser("import-lines", help="make or update a story from a sheet of separate lines; not part of `run`")
+    sheet.add_argument("sheet", type=Path)
+    sheet.add_argument("work", type=Path)
+    sheet.add_argument("--voices", type=Path, default=Path(settings.voices), help="voice library directory")
+    sheet.add_argument("--voice", help="the library voice that says the lines; otherwise the one it has")
+    sheet.set_defaults(run=run_import_lines)
+
+    export = passes.add_parser("export-lines", help="write a line sheet story's audio as one mp3 per line; not part of `run`")
+    export.add_argument("work", type=Path)
+    export.add_argument("folder", type=Path)
+    export.set_defaults(run=run_export_lines)
 
     review = passes.add_parser("review", help="answer questions that took their default")
     review.add_argument("work", type=Path)

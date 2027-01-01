@@ -54,6 +54,29 @@ Pass `--fresh` to `clean`, `cast` or `attribute` to discard that pass's previous
 just those paragraphs again, even if they're done; add `--from-cleaned` to clean their current cleaned text (your edits)
 instead of the story's.
 
+## Separate lines
+
+`import-lines` takes lines that aren't a story, such as a game's dialogue, and `export-lines` gives each back as its own
+mp3. In between it's a story like any other: change deliveries on the Script tab, and hear and redo takes on the Chunks
+tab.
+
+```sh
+uv run story-pipeline import-lines lines.json work/my-lines --voice bright-alto
+uv run story-pipeline chunk work/my-lines
+uv run story-pipeline render work/my-lines
+uv run story-pipeline export-lines work/my-lines path/to/folder
+```
+
+```json
+{"speaker": "Beth", "lines": [{"id": "greet_1", "text": "Good morning, Tom.", "delivery": "tender"}]}
+```
+
+- **Importing again** updates the same story. Lines you edited keep their edits, wherever they moved to; the others take
+  the sheet's delivery. Only new or changed lines render.
+- **Continuity** is always fixed, since the lines aren't heard one after another.
+- **Exporting** writes `<id>.mp3` per line and `lines.json`, which says what each file says. It leaves out lines with no
+  current audio, names the takes that failed a check, and removes files for lines that are gone.
+
 ## Questions and review
 
 When a pass hits a problem, it asks inline and waits `--ask-timeout` seconds. If you don't answer, it takes the default

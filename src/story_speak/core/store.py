@@ -54,6 +54,8 @@ from story_speak.core.schema import (
     PASS_BY_NAME,
     QUESTIONS,
     PRONUNCIATIONS,
+    LINE_SHEET,
+    LineSheet,
     RENDER_OPTIONS,
     RENDER_SETTINGS,
     SEGMENT_EDITS,
@@ -530,6 +532,13 @@ class Story(RecordFolder):
         self.write_render_record(target, record)
         if not keep_source:
             self.remove_render_record(source)
+
+    # The sheet a story was made from, or None for a story that's prose.
+    def line_sheet(self) -> LineSheet | None:
+        return self._optional(LineSheet, LINE_SHEET)
+
+    def write_line_sheet(self, sheet: LineSheet):
+        self._put(LINE_SHEET, sheet)
 
     def pronunciations(self) -> Pronunciations:
         return self._optional(Pronunciations, PRONUNCIATIONS) or Pronunciations()

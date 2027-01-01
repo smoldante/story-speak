@@ -46,6 +46,7 @@ AUDIO = "audio"
 RENDER_SETTINGS = "audio/render.json"
 RENDER_OPTIONS = "audio/options.json"
 PRONUNCIATIONS = "pronunciations.json"
+LINE_SHEET = "line_sheet.json"
 FOLDER_META = "meta.json"
 VOICE_CHANGES = "voice_changes.json"
 HEARD = "audio/heard"
@@ -223,6 +224,32 @@ class AttributedParagraph(Record):
     # Changes whenever anything in the paragraph's script changes, so its chunks can tell they're outdated.
     def fingerprint(self) -> str:
         return hashlib.sha1(self.model_dump_json(exclude={"reattribute"}).encode()).hexdigest()[:12]
+
+
+# One line of a sheet another program wrote: its id names the exported file, and delivery is how it's said until you
+# change it on the Script tab.
+class SheetLine(Record):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]*$")
+    text: str = Field(min_length=1)
+    delivery: Delivery = "neutral"
+
+
+# Separate lines one speaker says, such as a game's dialogue. A story made from one keeps it, line n being paragraph n.
+class LineSheet(Record):
+    speaker: str = Field(min_length=1)
+    lines: list[SheetLine] = Field(min_length=1)
+
+
+class ExportedLine(Record):
+    id: str
+    text: str
+    file: str
+    seconds: float
+
+
+# What an exported folder's files say; lines.json beside them.
+class LineIndex(Record):
+    lines: list[ExportedLine] = []
 
 
 # How spans' text is prepared for one TTS engine: the normalizer, the most text one call takes, and the pauses between calls.
