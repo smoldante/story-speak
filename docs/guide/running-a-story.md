@@ -74,7 +74,8 @@ uv run story-pipeline render work/my-lines
   by id, or by text when the id is new. The viewer warns first when the speaker changes, most ids are new or most lines are
   gone, or when the sheet rewords a line whose wording you edited; `import-lines` doesn't. Where the sheet's text for a line
   hasn't changed, your wording stays; where it has, the sheet's wins. Lines you edited keep their edits, wherever they moved to; the others take
-  the sheet's delivery. Only new or changed lines render.
+  the sheet's delivery. Only lines that say something new render: audio goes by what a line says, never by its place, and a
+  line you take out and bring back still has its audio.
 - **Continuity** is always fixed, since the lines aren't heard one after another.
 - **Passes:** the viewer only runs carry, chunk and render on a line sheet, as the others would guess at what the sheet says.
 - **Every render** writes `<id>.mp3` per line to the story's `lines/`, and `lines.json`, which says what each file says.

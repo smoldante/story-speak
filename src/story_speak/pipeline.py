@@ -735,7 +735,7 @@ def run_render(args):
         paths = renderer.render(TtsClient(args.tts_url), chunks, clips, only)
     except RuntimeError as e:
         raise SystemExit(str(e))
-    if args.limit is None:
+    if args.limit is None and not story.line_sheet():
         for stale in set(story.path(AUDIO).glob("*.wav")) - set(paths):
             stale.unlink()
             story.remove_render_record(stale)

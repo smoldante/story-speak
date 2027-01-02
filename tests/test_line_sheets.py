@@ -6,7 +6,7 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 from story_speak import pipeline
-from story_speak.audio.render import StoryRenderer
+from story_speak.audio.render import StoryRenderer, chunk_states
 from story_speak.audio.sounds import MODEL_SOUNDS, SoundTimer, align
 from story_speak.audio.voices import resolve_voice
 from story_speak.cast.script_edits import edit_span
@@ -31,13 +31,18 @@ def sheet(*lines: tuple[str, str, str]) -> LineSheet:
     return LineSheet(speaker="Irene Adler", lines=[SheetLine(id=i, text=t, delivery=d) for i, t, d in lines])
 
 
-def rendered(story: Story):
+def rechunked(story: Story):
     plan = ENGINE_TEXT_PLANS["chatterbox-turbo"]
     chunks = rechunk(story.previous_chunk_plan(), story.attributed(), [r.paragraph for r in story.attributed()], lambda: lambda t: [t], plan)
     story.write_chunk_plan(chunks)
+    return chunks.chunks
+
+
+def rendered(story: Story):
+    chunks = rechunked(story)
     story.write_render_options(RenderOptions(denoise=False))
-    clips = [resolve_voice(story.cast(), story.work, c.speaker, c.delivery, c.kind).clip for c in chunks.chunks]
-    StoryRenderer(story, ChatterboxTurbo(continuity="fixed")).render(Speaks(), chunks.chunks, clips)
+    clips = [resolve_voice(story.cast(), story.work, c.speaker, c.delivery, c.kind).clip for c in chunks]
+    StoryRenderer(story, ChatterboxTurbo(continuity="fixed")).render(Speaks(), chunks, clips)
 
 
 @pytest.fixture
@@ -165,7 +170,7 @@ def test_export_writes_one_file_per_line_and_removes_only_its_own_old_ones(tmp_p
     with pytest.raises(StoryError, match="Run chunk"):
         export_lines(story, out)
     rendered(story)
-    next(story.path("audio").glob("0002_*.wav")).unlink()
+    next(story.path("audio").glob("pray-come-in_*.wav")).unlink()
     report = export_lines(story, out)
 
     assert (report.written, report.unspoken, report.removed) == (1, ["c"], ["a.mp3"])
@@ -200,6 +205,54 @@ def test_a_sheet_uploaded_in_the_viewer_renders_to_its_lines_folder(tmp_path, li
 
     assert sorted(p.name for p in (story.work / "lines").iterdir()) == ["a.mp3", "b.mp3", "lines.json"]
     assert "2 of 2 lines" in http.get("/story/irene/output").text
+
+
+# Catches a line playing the audio of whichever line had its place before, a moved line's file being renamed or spoken
+# again, takes from before this naming being lost, and a line that comes back having lost its audio.
+def test_a_lines_audio_goes_by_what_it_says_not_its_place(tmp_path, library, monkeypatch):
+    spoken = []
+    monkeypatch.setattr(Speaks, "synthesize", lambda self, text, *_: spoken.append(text) or (np.ones(len(text) * 1600, dtype=np.float32), 24000))
+    a, b, n = ("a", "Good night, Mr. Holmes.", "neutral"), ("b", "You are very kind.", "neutral"), ("n", "Who is there?", "neutral")
+    story = import_lines(Story(tmp_path / "work"), sheet(a, b), library, "irene")
+    rendered(story)
+    files = lambda: sorted(p.name for p in story.path("audio").glob("*.wav"))
+    named = files()
+    for number, name in enumerate(named, 1):
+        old = story.path("audio") / f"{number:04d}_irene-adler_{name.rpartition('_')[2]}"
+        (story.path("audio") / name).rename(old)
+        story.move_render_record(story.path("audio") / name, old, keep_source=False)
+    rendered(story)
+    assert files() == named and [name.rpartition("_")[0] for name in named] == ["good-night-mr-holmes", "you-are-very-kind"]
+    assert all(story.render_record(story.path("audio") / name) for name in named) and len(spoken) == 2
+
+    def states():
+        chunks = story.chunk_plan().chunks
+        clips = [resolve_voice(story.cast(), story.work, c.speaker, c.delivery, c.kind).clip for c in chunks]
+        return [(state, take and story.render_record(take).text) for state, take in chunk_states(story, chunks, clips, story.render_settings())]
+
+    import_lines(story, sheet(n, b, a), library)
+    rechunked(story)
+    assert states() == [("missing", None), ("current", "You are very kind."), ("current", "Good night, Mr. Holmes.")] and files() == named
+    import_lines(story, sheet(n, b), library)
+    rendered(story)
+    args = pipeline.build_parser(Settings()).parse_args(["render", str(story.work), "--services", "external"])
+    args.run(args)
+    import_lines(story, sheet(a, n, b), library)
+    rendered(story)
+    assert spoken == ["Good night, Mr. Holmes.", "You are very kind.", "Who is there?"] and {s for s, _ in states()} == {"current"}
+
+
+# Catches lines that say the same thing being spoken twice, and one's effect removing the other's audio as heard.
+def test_lines_that_say_the_same_share_a_take_under_their_own_effects(tmp_path, library):
+    story = import_lines(Story(tmp_path / "work"), sheet(("a", "Who is there?", "neutral"), ("b", "Who is there?", "neutral")), library, "irene")
+    rendered(story)
+    story.write_render_options(RenderOptions(denoise=True))
+    story.write_line_overlays([LineOverlay(paragraph=1, span_id="p1s0", effect="size")])
+
+    assert len(list(story.path("audio").glob("*.wav"))) == 1
+    assert export_lines(story, tmp_path / "out").written == 2
+    plain, slow = json.loads((tmp_path / "out" / "lines.json").read_text())["lines"]
+    assert slow["seconds"] > plain["seconds"] * 1.05
 
 
 # The model's answer for a clip that says these sounds, each for its number of frames.
@@ -267,7 +320,7 @@ def test_chunks_are_timed_by_number_into_files_that_go_with_their_take(tmp_path,
     story = import_lines(Story(work / "irene"), sheet(("a", "No.", "neutral"), ("b", "Yes.", "neutral"), ("c", "Know.", "neutral")), library, "irene")
     rendered(story)
     page = lambda: http.get("/story/irene/chunks").text
-    wav = lambda number: next(story.path("audio").glob(f"{number:04d}_*.wav"))
+    wav = lambda number: next(story.path("audio").glob(f"{('no', 'yes', 'know')[number - 1]}_*.wav"))
 
     def time_chunks(numbers):
         http.post("/story/irene/chunks/timings", data={"numbers": numbers})

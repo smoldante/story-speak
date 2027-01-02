@@ -61,8 +61,10 @@ def _filter(source: Path, output: Path, filters: str, what: str):
 # Rendered audio as it's heard: a copy in folder with the vocoder's static taken off (denoise) and through its voice
 # effect, else source itself when neither applies. The copy's name carries a hash of both (the effect's whole chain and
 # any glide's schedule, so editing the effect remakes it) and of the source file as it is now, so a new take or trimmed
-# pauses make a fresh copy; older copies of the same source are removed.
-def treated(source: Path, effect: HeardEffect | None, denoise: bool, folder: Path, overlay: HeardEffect | None = None) -> Path:
+# pauses make a fresh copy; older copies of the same source are removed. A shared source, which lines under different
+# effects play, keeps every copy made since its audio last changed.
+def treated(source: Path, effect: HeardEffect | None, denoise: bool, folder: Path, overlay: HeardEffect | None = None,
+            shared: bool = False) -> Path:
     chain, schedule = heard_chain(source, effect, overlay)
     if not chain and not denoise:
         return source
@@ -72,7 +74,8 @@ def treated(source: Path, effect: HeardEffect | None, denoise: bool, folder: Pat
         return output
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob(f"{source.stem}_*.wav"):
-        old.unlink()
+        if not shared or old.stat().st_mtime_ns < source.stat().st_mtime_ns:
+            old.unlink()
     with tempfile.TemporaryDirectory() as scratch:
         commands = Path(scratch) / "glide.txt"
         commands.write_text(schedule, encoding="utf-8")

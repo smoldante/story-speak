@@ -92,7 +92,8 @@ CATEGORIES = [
     Category("takes", "Takes", "Rendered audio the chunks play now. Making them again takes Chatterbox.",
              lambda f: [t for t in f.takes if t not in f.unused_takes]),
     Category("unused-takes", "Unused takes", "Rendered audio no chunk plays any more: older takes of lines rechunked or "
-             "rendered again. A full render removes them too. Counted once the story is chunked and up to date.",
+             "rendered again. A full render removes them too, except a line sheet's, which play again if their line comes back. "
+             "Counted once the story is chunked and up to date.",
              lambda f: f.unused_takes, _remove_unused_takes),
     Category("timings", "Sound timings", "When each speech sound in a take is heard, a text file each; time the chunks again on the "
              "Chunks tab.", _timing_files, _remove_timing_files),

@@ -17,7 +17,7 @@ from story_speak.core.util import format_numbers
 from story_speak.runtime.jobs import Job, JobRunner, remaining_seconds
 from story_speak.audio.effects import effect_named, heard_effect, load_library, strength_problem
 from story_speak.audio.voice_changes import chunk_effects, chunk_overlays, glide_marks, line_effects, line_overlays
-from story_speak.audio.render import assemble, heard, speak, chunk_states, format_chunk_numbers, parse_parts, part_name, respell
+from story_speak.audio.render import StoryRenderer, assemble, heard, speak, chunk_states, format_chunk_numbers, parse_parts, part_name, respell, take_names
 from story_speak.audio.sounds import timing_state
 from story_speak.cast.reviews import REVIEWS, StoryFiles
 from story_speak.core.schema import (
@@ -558,13 +558,13 @@ def chunk_page(runner: JobRunner, story: Story, query: str, page, at: int | None
     shown = paginate(indexed, page)
     effects, overlays, denoise = chunk_effects(story, chunks), chunk_overlays(story, chunks), story.render_options().denoise
     timings = {i: timing_state(story, path) for i, (s, path) in enumerate(states) if path and s in ("current", "broken")}
-    untimed = {i for i, timing in timings.items() if not timing}
+    untimed, shared = {i for i, timing in timings.items() if not timing}, take_names(story).shared
     rows = [
         {"index": i, "number": i + 1, "chunk": chunks[i],
          "state": "rendering" if i == rendering else "queued" if i + 1 in waiting else states[i][0], "job": waiting.get(i + 1),
          "path": path, "details": render_details(story, path), "effect": effect, "overlay": overlay,
          "length": length_problem(chunks[i], path) if states[i][0] == "broken" and path else "", "timing": timings.get(i),
-         "heard": treated(path, effect, denoise, story.path(HEARD), overlay) if path and path.exists() else path}
+         "heard": treated(path, effect, denoise, story.path(HEARD), overlay, shared) if path and path.exists() else path}
         for i in shown.items
         for path, effect, overlay in [(states[i][1], effects[i], overlays[i])]
     ]
@@ -633,7 +633,8 @@ def preview_sample(story: Story, cast: Cast, speaker: str, delivery: str, kind: 
         line = chunks[index].text if index is not None else ""
     source, playing = None, ""
     if index is not None and chunks[index].delivery == delivery:
-        source = next(iter(sorted(story.path(AUDIO).glob(f"{index + 1:04d}_*.wav"))), None)
+        clip = resolve_voice(cast, story.work, speaker, delivery, kind).clip
+        source = StoryRenderer(story, story.render_settings()).find(index, chunks[index], clip)[1]
         playing = f" Playing rendered chunk {index + 1}." if source else ""
         scripted = chunk_effects(story, [chunks[index]])[0]
         if effect is None and scripted:
@@ -669,7 +670,8 @@ def preview_heard(story: Story, source: Path, effect: str, strength: float) -> P
     folders = [story.path("previews").resolve(), story.path(AUDIO).resolve()]
     if not source.is_file() or not any(source.resolve().is_relative_to(folder) for folder in folders):
         raise ValueError("That take isn't one of this story's previews or chunks any more. Speak the line again.")
-    return treated(source, heard_effect(library, effect, strength), story.render_options().denoise, story.path(HEARD))
+    return treated(source, heard_effect(library, effect, strength), story.render_options().denoise, story.path(HEARD),
+                   shared=take_names(story).shared)
 
 
 # Where each speaker has lines: the story itself, then each of its branches by title, as (label, count, tab link).
