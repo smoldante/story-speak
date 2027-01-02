@@ -17,7 +17,8 @@ from story_speak.core.util import format_numbers
 from story_speak.runtime.jobs import Job, JobRunner, remaining_seconds
 from story_speak.audio.effects import effect_named, heard_effect, load_library, strength_problem
 from story_speak.audio.voice_changes import chunk_effects, chunk_overlays, glide_marks, line_effects, line_overlays
-from story_speak.audio.render import assemble, heard, speak, chunk_states, format_chunk_numbers, parse_parts, part_name, respell
+from story_speak.audio.render import StoryRenderer, assemble, heard, speak, chunk_states, format_chunk_numbers, parse_parts, part_name, respell, take_names
+from story_speak.audio.sounds import timing_state
 from story_speak.cast.reviews import REVIEWS, StoryFiles
 from story_speak.core.schema import (
     AUDIO,
@@ -48,7 +49,6 @@ from story_speak.core.schema import (
     SpanQuestion,
     VoiceChange,
 )
-from story_speak.text.segment import split_paragraphs
 from story_speak.core.store import Story, StoryError, VoiceLab, readable, slug
 from story_speak.runtime.story_jobs import chunking, rendering as render_jobs
 from story_speak.audio.voices import library_voices, resolve_voice, speaker_sampling, voice_library, voice_owner
@@ -111,7 +111,7 @@ def story_row(story: Story) -> dict:
     words = Counter({row.paragraph: sum(len(s.text.split()) for s in row.spans if s.action != "drop") for row in rows})
     chapters = [{"title": r.title, "words": sum(words[p] for p in r.segments)} for r in chapter_ranges_of(story)]
     return {
-        "name": story.name, "branches": len(story.branches()), "open_questions": len(story.open_questions()),
+        "name": story.name, "line_sheet": story.line_sheet() is not None, "branches": len(story.branches()), "open_questions": len(story.open_questions()),
         "next": next((p.name for p in FULL_RUN if story.status(p.name) != "current"), None),
         "words": sum(words.values()), "lines": sum(s.action != "drop" for row in rows for s in row.spans),
         "chapters": chapters, "speakers": speakers_by_lines(rows, cast_of(story)),
@@ -251,6 +251,32 @@ def clean_rows(story: Story, query: str) -> list[CleanedParagraph]:
     return [r for r in story.cleaned() if matches(query, r.original, *r.cleaned)]
 
 
+FOUND_AROUND = 2
+
+
+# What the cast pass read when it found a character: the cleaned paragraphs of its window (or, for a cast made before
+# windows were kept, the paragraph it matched and FOUND_AROUND either side), each cut into (text, mark) pieces, mark
+# "name" for any of the character's names and "line" for the line the model quoted, "" otherwise.
+def cast_found(story: Story, character: Character) -> dict:
+    paragraph = character.found_in if character.found_in is not None else -1
+    first, last = character.found_window or [paragraph - FOUND_AROUND, paragraph + FOUND_AROUND]
+    marks = {name.lower(): "name" for name in [character.name, *character.aliases] if name.strip()}
+    if character.found_line:
+        marks[character.found_line.lower()] = "line"
+    found = re.compile("|".join(rf"(?<!\w){re.escape(m)}(?!\w)" for m in sorted(marks, key=len, reverse=True)), re.IGNORECASE)
+    rows = []
+    for row in story.cleaned():
+        if first <= row.paragraph <= last:
+            text = "\n\n".join(t for t in row.cleaned if t.strip())
+            pieces, at = [], 0
+            for match in found.finditer(text) if marks else []:
+                pieces += [(text[at:match.start()], ""), (match.group(), marks[match.group().lower()])]
+                at = match.end()
+            rows.append({"paragraph": row.paragraph, "found": row.paragraph == paragraph, "pieces": [*pieces, (text[at:], "")]})
+    return {"character": character, "first": first, "last": last, "windowed": bool(character.found_window), "rows": rows,
+            "named": any(mark == "name" for row in rows for _, mark in row["pieces"])}
+
+
 # The cleaned text just before and after each of these paragraphs, for reviewing a flagged one in its place.
 def clean_neighbours(story: Story, paragraphs: list[int]) -> dict[int, tuple[str, str]]:
     text = {r.paragraph: " ".join(r.cleaned) for r in story.cleaned()}
@@ -281,10 +307,24 @@ def paragraph_cards(story: Story) -> dict:
     }
 
 
-def script_rows(story: Story, query: str) -> list[AttributedParagraph]:
+# The script's paragraphs matching the search and, given speakers, with a line any of them says that isn't skipped; the
+# narrator counts on the lines they speak, not narration, which is in nearly every paragraph.
+def script_rows(story: Story, query: str, speakers: set[str] | None = None) -> list[AttributedParagraph]:
     spoken_as = narrator_name(cast_of(story))
     searched = lambda s: f"{spoken_as if s.speaker == NARRATOR and s.kind == 'dialogue' else ''} {s.speaker} {s.source} {s.text}"
-    return [r for r in story.attributed() if matches(query, *map(searched, r.spans))]
+    says = lambda s: s.action != "drop" and s.speaker in (speakers or ()) and (s.speaker != NARRATOR or s.kind == "dialogue")
+    return [r for r in story.attributed() if matches(query, *map(searched, r.spans)) and (not speakers or any(map(says, r.spans)))]
+
+
+# The speakers the Script tab can filter by, as (value, label): the cast, the narrator on their spoken lines, unknown
+# when a line has no speaker yet, and any picked speaker no longer in the cast, so the pick can still be taken off.
+def script_speaker_options(story: Story, picked: list[str]) -> list[tuple[str, str]]:
+    cast = cast_of(story)
+    options = [(NARRATOR, f"{narrator_name(cast)} (spoken lines)"), *((c.name, c.name) for c in (cast.characters if cast else []))]
+    if any(s.speaker == UNKNOWN for row in story.attributed() for s in row.spans):
+        options.append((UNKNOWN, UNKNOWN))
+    known = {value for value, _ in options}
+    return options + [(name, f"{name} (not in the cast)") for name in picked if name not in known]
 
 
 def find_span(story: Story, span_id: str) -> tuple[AttributedParagraph, AttributedSpan]:
@@ -411,6 +451,8 @@ def voice_changes_by_paragraph(story: Story) -> dict[int, list[VoiceChange]]:
         found.setdefault(change.paragraph, []).append(change)
     return found
 
+STITCHABLE = ("current", "broken")
+
 
 # Stitches each group of chunks into its own mp3 under parts/, refusing a group with chunks that have no current audio.
 def stitch_parts(story: Story, spec: str) -> list[Path]:
@@ -419,7 +461,7 @@ def stitch_parts(story: Story, spec: str) -> list[Path]:
         raise ValueError("No chunks yet. Run the chunk pass, then render.")
     groups = parse_parts(spec, len(chunks))
     states = story_chunk_states(story, chunks, cast_of(story))
-    unready = sorted({i for group in groups for i in group if states[i][0] not in ("current", "broken")})
+    unready = sorted({i for group in groups for i in group if states[i][0] not in STITCHABLE})
     if unready:
         raise ValueError(f"Chunks {format_chunk_numbers(set(unready))} have no current audio. Render them first.")
     written = []
@@ -434,11 +476,25 @@ def stitch_parts(story: Story, spec: str) -> list[Path]:
     return written
 
 
-# Stitched parts in story order, by the first chunk in their name (story_121-240.mp3 after story_1-120.mp3).
+# Stitched parts in story order, by the first chunk in their name (part-121-240.mp3 after part-1-120.mp3).
 def parts_of(story: Story) -> list[Path]:
     folder = story.path(PARTS)
     first_chunk = lambda part: int(match.group()) if (match := re.search(r"\d+", part.stem)) else 0
     return sorted(folder.glob("*.mp3"), key=first_chunk) if folder.is_dir() else []
+
+
+# Each chapter's first and last chunk (counted from 1, None without chunks) and how many of its chunks still lack
+# audio to stitch, for turning a range of chapters into a part.
+def chapter_parts(story: Story) -> list[dict]:
+    chunks = chunks_of(story)
+    states = story_chunk_states(story, chunks, cast_of(story))
+    rows = []
+    for r in chapter_ranges_of(story):
+        mine = [i for i, c in enumerate(chunks) if c.paragraph in r.segments]
+        unready = sum(1 for i in mine if states[i][0] not in STITCHABLE)
+        rows.append({"number": r.number, "title": r.title, "count": len(mine), "unready": unready,
+                     "first": mine[0] + 1 if mine else None, "last": mine[-1] + 1 if mine else None})
+    return rows
 
 
 # The take a chunk's audio came from, with what its checks found when it was rendered.
@@ -464,12 +520,12 @@ def rendering_chunk(runner: JobRunner, story: str) -> int | None:
     return job.progress.n - 1
 
 
-# True while a job on this story includes chunk or render, and for a few seconds after, so the chunk list keeps
+# True while a job on this story includes chunk, render or timings, and for a few seconds after, so the chunk list keeps
 # refreshing itself.
 def chunks_live(runner: JobRunner, story: str) -> bool:
     recent = time.time() - LIVE_TAIL_SECONDS
     return any(
-        on_story(job, story) and {"chunk", "render"} & set(job.step_names)
+        on_story(job, story) and {"chunk", "render", "timings"} & set(job.step_names)
         and (job.status in ("queued", "running") or (job.finished or 0) > recent)
         for job in runner.jobs
     )
@@ -501,12 +557,15 @@ def chunk_page(runner: JobRunner, story: Story, query: str, page, at: int | None
         page = page_holding([chunks[i].paragraph for i in indexed], at)
     shown = paginate(indexed, page)
     effects, overlays, denoise = chunk_effects(story, chunks), chunk_overlays(story, chunks), story.render_options().denoise
+    shared = take_names(story).shared
+    timings = {i: timing_state(story, path, own_file=not shared) for i, (s, path) in enumerate(states) if path and s in ("current", "broken")}
+    untimed = {i for i, timing in timings.items() if not timing}
     rows = [
         {"index": i, "number": i + 1, "chunk": chunks[i],
          "state": "rendering" if i == rendering else "queued" if i + 1 in waiting else states[i][0], "job": waiting.get(i + 1),
          "path": path, "details": render_details(story, path), "effect": effect, "overlay": overlay,
-         "length": length_problem(chunks[i], path) if states[i][0] == "broken" and path else "",
-         "heard": treated(path, effect, denoise, story.path(HEARD), overlay) if path and path.exists() else path}
+         "length": length_problem(chunks[i], path) if states[i][0] == "broken" and path else "", "timing": timings.get(i),
+         "heard": treated(path, effect, denoise, story.path(HEARD), overlay, shared) if path and path.exists() else path}
         for i in shown.items
         for path, effect, overlay in [(states[i][1], effects[i], overlays[i])]
     ]
@@ -518,7 +577,8 @@ def chunk_page(runner: JobRunner, story: Story, query: str, page, at: int | None
         "stale": format_chunk_numbers(stale), "stale_count": len(stale), "total": len(chunks),
         "broken": format_chunk_numbers({i for i, (s, _) in enumerate(states) if s == "broken"}),
         "paused": format_chunk_numbers(long_pauses(story, states)), "retry": story.render_options().retry,
-        "chunking": chunking(runner, story.name),
+        "chunking": chunking(runner, story.name), "untimed": format_chunk_numbers(untimed), "untimed_count": len(untimed),
+        "timed_as_lines": shared,
     }
 
 
@@ -575,7 +635,8 @@ def preview_sample(story: Story, cast: Cast, speaker: str, delivery: str, kind: 
         line = chunks[index].text if index is not None else ""
     source, playing = None, ""
     if index is not None and chunks[index].delivery == delivery:
-        source = next(iter(sorted(story.path(AUDIO).glob(f"{index + 1:04d}_*.wav"))), None)
+        clip = resolve_voice(cast, story.work, speaker, delivery, kind).clip
+        source = StoryRenderer(story, story.render_settings()).find(index, chunks[index], clip)[1]
         playing = f" Playing rendered chunk {index + 1}." if source else ""
         scripted = chunk_effects(story, [chunks[index]])[0]
         if effect is None and scripted:
@@ -611,7 +672,8 @@ def preview_heard(story: Story, source: Path, effect: str, strength: float) -> P
     folders = [story.path("previews").resolve(), story.path(AUDIO).resolve()]
     if not source.is_file() or not any(source.resolve().is_relative_to(folder) for folder in folders):
         raise ValueError("That take isn't one of this story's previews or chunks any more. Speak the line again.")
-    return treated(source, heard_effect(library, effect, strength), story.render_options().denoise, story.path(HEARD))
+    return treated(source, heard_effect(library, effect, strength), story.render_options().denoise, story.path(HEARD),
+                   shared=take_names(story).shared)
 
 
 # Where each speaker has lines: the story itself, then each of its branches by title, as (label, count, tab link).
@@ -628,7 +690,7 @@ def lines_by_story(story: Story) -> dict[str, list[tuple[str, int, str]]]:
     for owner, label in walk(story, MAIN_STORY):
         counts = Counter(s.speaker for row in owner.attributed() for s in row.spans if s.action != "drop")
         for speaker, count in counts.items():
-            where.setdefault(speaker, []).append((label, count, f"/story/{quote(owner.name)}/script?q={quote(speaker)}"))
+            where.setdefault(speaker, []).append((label, count, f"/story/{quote(owner.name)}/script?speaker={quote(speaker)}"))
     return where
 
 
@@ -699,8 +761,12 @@ def speaker_card(story: Story, cast: Cast, speaker: str, chunks: list[Chunk], wh
     effects = load_library()
     voices, profiles = _library_choices(library)
     base = effect_named(effects, entry.base_effect) if entry.base_effect and entry.base_strength else None
+    narration_effect, narration_strength = (entry.narration_effect, entry.narration_strength) if isinstance(entry, Narrator) else ("", 0)
+    narration = effect_named(effects, narration_effect) if narration_effect and narration_strength else None
     return {
         "clip_effect": {"name": base.name, "strength": entry.base_strength} if base else None,
+        "narration_clip_effect": {"name": narration.name, "strength": narration_strength} if narration else None,
+        "narration_effect": narration_effect, "narration_strength": narration_strength,
         "name": speaker, "narrator": narrator, "voice": entry.voice or BUILT_IN,
         "dialogue_voice": speaking_voice or SAME_VOICE,
         "names": ", ".join(names), "description": entry.description, "base_effect": entry.base_effect,
@@ -709,6 +775,7 @@ def speaker_card(story: Story, cast: Cast, speaker: str, chunks: list[Chunk], wh
         "chosen_color": entry.color if isinstance(entry, Character) else None,
         "position": speakers_of(cast).index(speaker), "first": first,
         "found_in": entry.found_in if isinstance(entry, Character) else None,
+        "pronouns": entry.pronouns,
         "voices": voices, "profiles": profiles,
         "voice_users": voice_users(cast, speaker),
         "clips": sorted(folder.glob("*.wav")) if folder and folder.is_dir() else [], "folder": folder,
@@ -797,7 +864,7 @@ def paragraph_layers(story: Story, original: int) -> dict:
 
 
 def chapter_ranges_of(story: Story) -> list[ChapterRange]:
-    count = len(split_paragraphs(story.original())) if story.has(ORIGINAL) else len(story.cleaned())
+    count = len(story.original_paragraphs()) if story.has(ORIGINAL) else len(story.cleaned())
     return chapter_ranges(story.chapters(), count, story.paragraph_map()["clean_of"])
 
 

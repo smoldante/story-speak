@@ -10,6 +10,14 @@ clip, the text sent (after respellings), seed, continuity mode and the speaker's
 - Identical lines share one render.
 - Unused wavs are deleted on any full render (without `--limit`).
 
+A line sheet's wavs are named by what they say instead, `<words>_<hash>.wav`, e.g. `good-morning-tom_3f9c1a2b7e40.wav`, as
+its lines have no order:
+
+- Moving lines around changes no file. Takes named the old way are renamed on the next render, not spoken again.
+- Lines with the same words, voice and sampling play one take, so a new take of one is a new take of all of them.
+- A line with no take of its own plays an older one only if it says the same words, in another voice, say.
+- Unused takes are kept, so a line that comes back has its audio. Clear them on the Storage tab.
+
 Changing a voice in `cast.json` only needs `render` to run again.
 
 Render safeguards, which apply to both new and cached chunks:

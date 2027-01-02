@@ -25,7 +25,7 @@ def test_folding_a_character_into_the_narrator_keeps_names_description_and_narra
     assert [c.name for c in CAST.characters] == ["Watson", "Irene"]
     described = CAST.model_copy(update={"narrator": Narrator(description="an army doctor")})
     assert fold_into_narrator(described, "Watson").narrator.description == "an army doctor"
-    assert '- narrator: the first-person narrator ("I"), also called Watson, John Watson: the narrator' in describe_cast(cast)
+    assert "- narrator: the narrator, who tells the story, also called Watson, John Watson: the narrator" in describe_cast(cast)
 
 
 def test_updating_speakers_sets_voice_and_names_without_duplicating_the_name():

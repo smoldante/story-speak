@@ -1,12 +1,31 @@
 {% extends "base.html" %}
 {% from "_macros.html" import toolbar %}
 {% block content %}
-{{ toolbar(name, "render") }}
+{{ toolbar(name, "render", line_sheet=line_sheet) }}
+{% if line_sheet %}
+<section class="card" id="lines">
+  <h3>Lines</h3>
+  <p>{{ exported|length }} of {{ line_sheet.lines|length }} lines written to <code>{{ lines_folder }}</code></p>
+  <p class="muted">One mp3 per line, named by its id, and <code>lines.json</code>, which says what each file says. Every
+    render writes them again; after changing a line, its effects or denoise, render to bring them up to date.</p>
+  <form hx-post="/story/{{ name|urlencode }}/line-options" hx-trigger="change" hx-target="#lines-note" hx-swap="innerHTML">
+    <label class="inline"><input type="checkbox" name="sounds" value="1" {{ 'checked' if options.sounds }}> Time each speech
+      sound, for lip-sync, in <code>lines.json</code> and a <code>.txt</code> beside each mp3</label>
+  </form>
+  <div id="lines-note" class="toast" aria-live="polite"></div>
+  {% if options.sounds and exported %}
+  {% set timed = exported|selectattr("sounds", "ne", none)|list %}
+  {% set tagged = exported|selectattr("tags")|map(attribute="id")|list %}
+  <p>{{ timed|length }} of {{ exported|length }} written lines have sound timings.{% if tagged %} A laugh, sigh or other tag
+    has no mouth movement, only its own time under <code>tags</code>, in: {{ tagged|join(", ") }}.{% endif %}</p>
+  {% endif %}
+</section>
+{% endif %}
 {% if mp3.exists() %}
 <section class="card"><div class="head">story.mp3</div><audio controls src="{{ media_url(mp3) }}" class="wide"></audio></section>
 {% else %}<p class="empty">No story.mp3 yet. Render the story to make it.</p>{% endif %}
 <form id="output-options" hx-post="/story/{{ name|urlencode }}/output-options" hx-trigger="change" hx-target="#output-note" hx-swap="innerHTML">
-  <label class="inline"><input type="checkbox" name="denoise" value="1" {{ 'checked' if denoise }}> Denoise this story's
+  <label class="inline"><input type="checkbox" name="denoise" value="1" {{ 'checked' if options.denoise }}> Denoise this story's
     audio: chunk players, cast previews, story.mp3 and stitched parts (takes the vocoder's static off; rendered chunks
     stay as they are)</label>
 </form>
@@ -18,6 +37,30 @@
   <form id="stitch" hx-post="/story/{{ name|urlencode }}/output/parts" hx-target="#parts" hx-swap="outerHTML">
     <label class="grow">Chunks (1-{{ chunk_count }}) <input name="ranges" placeholder="e.g. 1-120; 121-240"></label>
     <button class="primary">Stitch</button>
+    {% if chapter_parts %}
+    <fieldset class="chapter-parts">
+      <legend>Or pick chapters to fill in their chunks</legend>
+      <div class="row">
+        {% for end in ("from", "to") %}
+        <label class="inline">{{ "Chapters" if end == "from" else "to" }}
+          <select data-chapter-end="{{ end }}" onchange="chapterChunks(this.form)">
+            {% for part in chapter_parts %}
+            <option value="{{ loop.index0 }}" data-first="{{ part.first or '' }}" data-last="{{ part.last or '' }}"
+              {{ 'selected' if (end == "to") == loop.last }}>{{ part.number }}. {{ part.title }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endfor %}
+      </div>
+      {% for part in chapter_parts %}
+      <div class="inline">{{ part.number }}. {{ part.title }}
+        {% if not part.count %}<span class="chip missing">no chunks</span>
+        {% elif part.unready %}<span class="chip stale" title="Render these chunks first">{{ part.unready }} of {{ part.count }} not rendered</span>
+        {% else %}<span class="chip ready" title="Every chunk has audio to stitch">ready · chunks {{ part.first }}-{{ part.last }}</span>{% endif %}
+      </div>
+      {% endfor %}
+    </fieldset>
+    {% endif %}
   </form>
   {% include "_parts.html" %}
 </section>

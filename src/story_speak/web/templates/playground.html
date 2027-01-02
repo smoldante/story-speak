@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Playground</h2>
+<p class="muted">Runs text through the pipeline one step at a time, as a new story would take it in. Each step fills the
+  next box; every box can be edited or pasted into (raw text, or JSON copied from a {} modal on the Segments or Script
+  tab), then run on from there. Nothing here is saved. Steps that need the model use llama from Settings.</p>
+{% include "_playground.html" %}
+{% endblock %}

@@ -1,4 +1,4 @@
-{% from "_macros.html" import note_line, jump_links, result_link, carry_button %}
+{% from "_macros.html" import note_line, jump_links, result_link, carry_button, raw_view, playground_link %}{% from "_icons.html" import needs %}
 {% set edit = edits.get(row.paragraph) %}
 {% set card_url = "/story/" ~ name|urlencode ~ "/paragraphs/" ~ row.paragraph %}
 <section class="card{{ ' target' if at == row.paragraph }}" id="paragraph-{{ row.paragraph }}">
@@ -17,8 +17,12 @@
       title="Split this paragraph into narration and dialogue again with the current rules"
       {% if edit %}hx-confirm="Split paragraph {{ row.paragraph }} again? Its hand edits are replaced."{% endif %}>Re-split</button>
     {% if row.paragraph in again %}<button class="small" hx-post="/story/{{ name|urlencode }}/reattribute" hx-vals='{"paragraphs": "{{ row.paragraph }}"}'
-      hx-target="#attribute-note-{{ row.paragraph }}">Attribute now</button>
+      hx-target="#attribute-note-{{ row.paragraph }}">{{ needs("llama") }}Attribute now</button>
     {{ carry_button(name, "#attribute-note-" ~ row.paragraph, "small", row.paragraph) }}<span id="attribute-note-{{ row.paragraph }}"></span>{% endif %}
+    {{ raw_view("raw-segment-" ~ row.paragraph,
+                "The paragraph's segment record as stored: its text and each span's id, kind and words, then your hand edit if it has one",
+                card_url ~ "/raw") }}
+    {{ playground_link(name, {"paragraphs": row.paragraph}) }}
   </div>
   {% set skipped = edit.skipped if edit else [] %}
   {% for span in (edit.spans if edit else row.spans) %}

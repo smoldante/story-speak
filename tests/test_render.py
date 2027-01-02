@@ -201,7 +201,7 @@ def test_ranges_of_rendered_chunks_stitch_into_one_file_each(tmp_path):
 
     written = stitch_parts(story, "1; 2")
 
-    assert [p.name for p in written] == [p.name for p in parts_of(story)] == ["story_1.mp3", "story_2.mp3"]
+    assert [p.name for p in written] == [p.name for p in parts_of(story)] == ["part-1-1.mp3", "part-2-2.mp3"]
     with pytest.raises(ValueError, match="Chunks 3 have no current audio"):
         stitch_parts(story, "2-3")
 

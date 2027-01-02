@@ -1,6 +1,11 @@
 {% from "_macros.html" import note_line, strength_slider %}
 {% set redraw = 'hx-post="/effects/editor" hx-target="#effect-editor" hx-swap="outerHTML"' %}
-{% set live = 'hx-post="/effects/preview" hx-target="#effect-preview" hx-swap="innerHTML" hx-sync="#effect-preview:replace" hx-trigger="input changed delay:200ms[document.querySelector(\'#effect-preview audio\')]"' %}
+{% set stack_about = "Another effect from the library, its whole chain run here; editing it changes this one too" %}
+{% macro transform_options(chosen) %}
+  {% for key, t in transforms.items() %}<option value="{{ key }}" title="{{ t.about }}" {{ 'selected' if key == chosen }}>{{ t.label }}</option>{% endfor %}
+  <option value="stack" title="{{ stack_about }}" {{ 'selected' if chosen == 'stack' }}>Another effect…</option>
+{% endmacro %}
+{% set live ='hx-post="/effects/preview" hx-target="#effect-preview" hx-swap="innerHTML" hx-sync="#effect-preview:replace" hx-trigger="input changed delay:200ms[document.querySelector(\'#effect-preview audio\')]"' %}
 <div id="effect-editor">
 <form id="effect-form" hx-post="/effects/save" hx-target="#effect-editor" hx-swap="outerHTML">
   <input type="hidden" name="original" value="{{ original }}">
@@ -16,18 +21,30 @@
   </div>
   {% if users %}<p class="muted">Used in {{ users|join("; ") }}. Saving changes how it sounds there; nothing renders again.</p>{% endif %}
   <ol class="effect-steps">
-    {% for step in draft.steps %}{% set n = loop.index0 %}{% set spec = transforms[step.transform] %}
+    {% for step in draft.steps %}{% set n = loop.index0 %}{% set spec = transforms.get(step.transform) %}
     <li class="row">
-      <select name="step_transform" aria-label="Step {{ n + 1 }}" title="{{ spec.about }}" {{ redraw|safe }} hx-vals='{"action": "retype:{{ n }}"}'>
-        {% for key, t in transforms.items() %}<option value="{{ key }}" title="{{ t.about }}" {{ 'selected' if key == step.transform }}>{{ t.label }}</option>{% endfor %}
+      <select name="step_transform" aria-label="Step {{ n + 1 }}" title="{{ spec.about if spec else stack_about }}" {{ redraw|safe }} hx-vals='{"action": "retype:{{ n }}"}'>
+        {{ transform_options(step.transform) }}
       </select>
-      {% for key, p in spec.params.items() %}
+      {% if not spec %}
+      <select name="step{{ n }}_effect" aria-label="Effect step {{ n + 1 }} stacks" {{ live|replace('input changed', 'change')|safe }}>
+        <option value="" {{ 'selected' if not step.effect }} disabled>pick an effect</option>
+        {% for e in effects if e.name != original %}<option value="{{ e.name }}" title="{{ e.description }}" {{ 'selected' if e.name == step.effect }}>{{ e.name }}{{ " ±" if e.signed }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      {% for key, p in (spec.params if spec else {}).items() %}
       <label title="{{ ('Strength scales it from %g at 0 to this at 1' % p.neutral) if p.neutral is not none else 'A setting strength leaves alone' }}; {{ '%g'|format(p.low) }} to {{ '%g'|format(p.high) }}">
         {{ p.label }}{{ " (" ~ p.unit ~ ")" if p.unit }}
         <input type="number" class="narrow" name="step{{ n }}_{{ key }}" step="any" min="{{ p.low }}" max="{{ p.high }}"
                value="{{ '%g'|format(step.params.get(key, p.default)) }}" {{ live|safe }}></label>
       {% endfor %}
       <span class="grow"></span>
+      <label title="How much this step moves with the effect's strength: 1 as the strength says, 0 not at all, 0.5 half as far. It runs at base + follows × strength.">
+        Follows <input type="number" class="narrow" name="step{{ n }}_follows" step="any" min="{{ -max_strength }}" max="{{ max_strength }}"
+                       value="{{ '%g'|format(step.follows) }}" {{ live|safe }}></label>
+      <label title="Strength this step runs at on top of what it follows: with follows 0, a fixed change whatever the effect's strength. Applies whenever the effect is on (its strength isn't 0).">
+        Base <input type="number" class="narrow" name="step{{ n }}_base" step="any" min="{{ -max_strength }}" max="{{ max_strength }}"
+                    value="{{ '%g'|format(step.base) }}" {{ live|safe }}></label>
       <button type="button" class="small" title="Earlier in the chain" {{ redraw|safe }} hx-vals='{"action": "up:{{ n }}"}' {{ 'disabled' if loop.first }}>↑</button>
       <button type="button" class="small" title="Later in the chain" {{ redraw|safe }} hx-vals='{"action": "down:{{ n }}"}' {{ 'disabled' if loop.last }}>↓</button>
       <button type="button" class="small danger" title="Remove this step" {{ redraw|safe }} hx-vals='{"action": "remove:{{ n }}"}'>✕</button>
@@ -35,8 +52,7 @@
     {% else %}<li class="empty">No steps yet. Add a transform below.</li>{% endfor %}
   </ol>
   <div class="row">
-    <select name="add_transform" aria-label="Transform to add">
-      {% for key, t in transforms.items() %}<option value="{{ key }}" title="{{ t.about }}">{{ t.label }}</option>{% endfor %}</select>
+    <select name="add_transform" aria-label="Transform to add">{{ transform_options("") }}</select>
     <button type="button" class="small" {{ redraw|safe }} hx-vals='{"action": "add"}'>Add step</button>
   </div>
   <div class="row">

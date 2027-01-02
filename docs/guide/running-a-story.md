@@ -54,6 +54,41 @@ Pass `--fresh` to `clean`, `cast` or `attribute` to discard that pass's previous
 just those paragraphs again, even if they're done; add `--from-cleaned` to clean their current cleaned text (your edits)
 instead of the story's.
 
+## Separate lines
+
+A line sheet holds lines that aren't a story, such as a game's dialogue, and rendering it gives each back as its own mp3.
+In between it's a story like any other: change deliveries on the Script tab, and hear and redo takes on the Chunks tab.
+In the viewer, use New line sheet on the Stories page, then render. Or from a terminal:
+
+```sh
+uv run story-pipeline import-lines lines.json work/my-lines --voice bright-alto
+uv run story-pipeline chunk work/my-lines
+uv run story-pipeline render work/my-lines
+```
+
+```json
+{"speaker": "Beth", "lines": [{"id": "greet_1", "text": "Good morning, Tom.", "delivery": "tender"}]}
+```
+
+- **Updating:** use Update script on the Stories page, or `import-lines` into the same folder, then render. Lines are matched
+  by id, or by text when the id is new. The viewer warns first when the speaker changes, most ids are new or most lines are
+  gone, or when the sheet rewords a line whose wording you edited; `import-lines` doesn't. Where the sheet's text for a line
+  hasn't changed, your wording stays; where it has, the sheet's wins. Lines you edited keep their edits, wherever they moved to; the others take
+  the sheet's delivery. Only lines that say something new render: audio goes by what a line says, never by its place, and a
+  line you take out and bring back still has its audio.
+- **Continuity** is always fixed, since the lines aren't heard one after another.
+- **Passes:** the viewer only runs carry, chunk and render on a line sheet, as the others would guess at what the sheet says.
+- **Every render** writes `<id>.mp3` per line to the story's `lines/`, and `lines.json`, which says what each file says.
+  It leaves out lines with no current audio, names the takes that failed a check, and removes files for lines that are
+  gone. `export-lines work/my-lines path/to/folder` writes the same to another folder.
+- **Sound timings** for lip-sync are off until you press Time every line's mp3 on the Chunks tab (or run `timings`), which
+  writes them and keeps them on for later renders. The Output tab turns them on and off, and `--sounds` on `render` or
+  `export-lines` does for one run. Each `<id>.mp3` gets an `<id>.txt` that Audacity imports as labels, and each line in `lines.json` then also has `"sounds": [["hh", 0.12, 0.17], ...]`: each speech sound in ARPAbet,
+  with its start and end in seconds of the mp3. A laugh, sigh or other tag has no speech sounds, so it's listed under
+  `"tags": [["laugh", 0.0, 0.7]]` instead. A line whose audio doesn't fit its words has no `sounds`, and the log says why.
+  It runs on the CPU with a model downloaded on first use (95 MB), and only times takes that are new or changed. Words the
+  dictionary lacks need `espeak-ng`.
+
 ## Questions and review
 
 When a pass hits a problem, it asks inline and waits `--ask-timeout` seconds. If you don't answer, it takes the default

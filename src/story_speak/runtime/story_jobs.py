@@ -9,6 +9,7 @@ from story_speak.core.store import Story, story_at
 
 PIPELINE = [sys.executable, "-m", "story_speak.pipeline"]
 SERVER_RUN = ["--ask-timeout", "0", "--services", "external"]
+LINE_SHEET_PASSES = ["carry", "chunk", "render", "timings"]
 
 
 def _fresh(options: dict) -> list[str]:
@@ -34,6 +35,7 @@ PASS_ARGUMENTS: dict[str, Callable[[Path, dict], list[str]]] = {
     "attribute": lambda work, o: [str(work), *SERVER_RUN, *_fresh(o), *_only(o)],
     "chunk": lambda work, o: [str(work), *_fresh(o), *_only(o)],
     "render": lambda work, o: [str(work), *_render_options(o)],
+    "timings": lambda work, o: [str(work), *_only(o)],
     "chapters": lambda work, o: [str(work), "--services", "external"],
     "summarize": lambda work, o: [str(work), "--services", "external", *(["--only", o["only"]] if o.get("only") else [])],
     "describe": lambda work, o: [str(work), "--services", "external", "--speaker", o["speaker"]],
@@ -118,6 +120,16 @@ def cleaning(runner: JobRunner, story: str) -> set[int]:
     return {int(target) for target in queued_targets(runner, story, "clean")}
 
 
+# The segment paragraph this story's running attribute step is working on, from its progress, or None.
+def attributing(runner: JobRunner, story: Story) -> int | None:
+    job = next((j for j in runner.jobs if j.scope == "story" and j.subject == story.name and j.status == "running"
+                and j.current == "attribute" and j.progress and j.progress.step == "Paragraph"), None)
+    if job is None or job.progress is None:
+        return None
+    segments = story.script_segments()
+    return segments[job.progress.n - 1].paragraph if 0 < job.progress.n <= len(segments) else None
+
+
 # The paragraphs a clean step was named to clean again; a whole-story clean names none.
 def clean_targets(story: Story, options: dict) -> tuple[str, ...]:
     if not options.get("only"):
@@ -132,6 +144,9 @@ def submit_passes(runner: JobRunner, story: Story, passes: list[str], options: d
     unknown = [p for p in passes if p not in PASS_BY_NAME]
     if unknown:
         raise ValueError(f"No pass named {', '.join(unknown)}. Use {', '.join(PASS_BY_NAME)}.")
+    if story.line_sheet() and (unfit := [p for p in passes if p not in LINE_SHEET_PASSES]):
+        raise ValueError(f"{story.name} comes from a line sheet, which sets its lines and speaker, so {', '.join(unfit)} can't run "
+                         f"on it. Use {', '.join(LINE_SHEET_PASSES)}, or edit its lines on the Script tab.")
     options = {"story": story.path(ORIGINAL), **options}
     steps = [pass_step(story, pass_name, options, stale_only, command) for pass_name in passes]
     return runner.submit("story", story.name, story.path("logs"), steps)

@@ -1,0 +1,20 @@
+{% set c = character %}
+<header>
+<h3>Where the cast pass found {{ c.name }}</h3>
+<p class="muted">
+  {% if windowed %}It read cleaned paragraphs {{ first }}–{{ last }} in one go and listed {{ c.name }} from them; any name
+  or line below could be where it got them from.
+  {% else %}This cast was made before the pass kept the stretch it read, so this is ¶ {{ c.found_in }} and the paragraphs
+  around it; cast again to see the whole stretch.{% endif %}
+  The line it quoted{% if c.found_line %}, <mark class="line">“{{ c.found_line }}”</mark>,{% endif %} matched ¶ {{ c.found_in }}.
+  {% if not named %}<strong>None of {{ c.name }}'s names appear here</strong>, so the model named them from something else.{% endif %}
+</p>
+</header>
+<div class="dialog-body">
+{% for row in rows %}
+<div class="found-paragraph{{ ' found' if row.found }}">
+  <a class="muted" href="/story/{{ name|urlencode }}/paragraph/{{ row.paragraph }}" title="Every text layer of this paragraph">¶ {{ row.paragraph }}</a>
+  <pre class="log">{% for text, mark in row.pieces %}{% if mark %}<mark class="{{ mark }}">{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</pre>
+</div>
+{% else %}<p class="empty">No cleaned paragraphs {{ first }}–{{ last }} any more. Clean the story again, then cast again.</p>{% endfor %}
+</div>

@@ -1,7 +1,7 @@
 from story_speak.core.schema import AttributedParagraph, TextPlan
 from story_speak.text.text_prep import (
     build_chunks, drop_spoken_symbols, expand_units, paragraphs_to_chunk, pluralize_number_words, rechunk,
-    repair_quote_punctuation, smooth_stutters, sound_tags,
+    repair_quote_punctuation, smooth_stutters, soften_capitals, sound_tags,
 )
 
 PLAN = TextPlan(normalizer="nemo-en", max_chars=300, sentence_pause=0.4, paragraph_pause=0.9)
@@ -17,6 +17,23 @@ def attributed(index, *spans: dict) -> AttributedParagraph:
 
 def sentences(text: str) -> list[str]:
     return [text]
+
+
+# Catches a word in capitals for stress or shouting reaching TTS in capitals, which it may spell out letter by letter,
+# or an initialism, a Roman numeral or "I" being lower-cased into a different word.
+def test_words_in_capitals_for_stress_are_sent_in_lower_case():
+    cases = {
+        "Would you BELIEVE it?!": "Would you believe it?!",
+        "CAN girls help to mend engines?": "Can girls help to mend engines?",
+        "I wish we HAD got a moat. Go, dear, go NOW.": "I wish we had got a moat. Go, dear, go now.",
+        "we WON'T know it. I'M not going.": "we won't know it. I'm not going.",
+        "COME BACK HERE THIS MINUTE, I SAID!": "Come back here this minute, I said!",
+        "The FBI and the BBC met at the UN.": "The FBI and the BBC met at the UN.",
+        "Henry VIII wrote Chapter IV. OK, I agree.": "Henry VIII wrote Chapter IV. OK, I agree.",
+        "A cat. I am here.": "A cat. I am here.",
+    }
+
+    assert {text: soften_capitals(text) for text in cases} == cases
 
 
 # Catches a written sound in dialogue reaching TTS as letters ("asterisk sighs asterisk", "hahaha"), a word that is also

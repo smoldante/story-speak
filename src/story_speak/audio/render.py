@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
 from typing import Protocol
 
@@ -22,6 +23,7 @@ from story_speak.audio.voices import speaker_sampling
 MIN_ROLL_SECONDS = 3
 RENDER_ATTEMPTS = 3
 SYNTHESIZE_TIMEOUT_SECONDS = 600
+NAME_CHARS = 40
 
 # Hears a take and compares it with the text it should say: what it heard, and the words it got wrong.
 WordCheck = Callable[[np.ndarray, int, str], tuple[str, list[str]]]
@@ -87,16 +89,46 @@ def chunk_states(
     story: Story, chunks: list[Chunk], clips: list[Path | None], settings: EngineSettings
 ) -> list[tuple[str, Path | None]]:
     renderer = StoryRenderer(story, settings)
-    audio_dir = renderer.audio_dir
-    states = []
-    for index, (chunk, clip) in enumerate(zip(chunks, clips)):
-        matching = _rendered(audio_dir.glob(f"*_{renderer.chunk_key(chunk, clip)}.wav"))
-        if matching:
-            states.append(("current", matching[0]))
-            continue
-        older = _rendered(audio_dir.glob(f"{index + 1:04d}_*.wav"))
-        states.append(("outdated", older[0]) if older else ("missing", None))
-    return states
+    return [renderer.find(index, chunk, clip) for index, (chunk, clip) in enumerate(zip(chunks, clips))]
+
+
+# Names a story's takes by where their chunk is, so the folder plays in order; the take last at a chunk's position stands
+# in for it until it's rendered.
+class PositionNames:
+    shared = False
+
+    def __init__(self, story: Story):
+        self.audio_dir = story.path(AUDIO)
+
+    def stem(self, index: int, chunk: Chunk, spoken: str) -> str:
+        return f"{index + 1:04d}_{slug(chunk.speaker)}"
+
+    def older(self, index: int, spoken: str) -> Path | None:
+        return next(iter(_rendered(self.audio_dir.glob(f"{index + 1:04d}_*.wav"))), None)
+
+
+# Names a line sheet's takes by what they say, as its lines have no order worth keeping: lines that say the same thing the
+# same way share a take, and only a take of the same words, in another voice or sampling, stands in for a line.
+class ContentNames:
+    shared = True
+
+    def __init__(self, story: Story):
+        self.story = story
+
+    def stem(self, index: int, chunk: Chunk, spoken: str) -> str:
+        return slug(spoken)[:NAME_CHARS].rstrip("-")
+
+    def older(self, index: int, spoken: str) -> Path | None:
+        return self._newest_by_text.get(spoken)
+
+    @cached_property
+    def _newest_by_text(self) -> dict[str, Path]:
+        takes = sorted(_rendered(self.story.path(AUDIO).glob("*.wav")), key=lambda take: take.stat().st_mtime)
+        return {record.text: take for take in takes if (record := self.story.render_record(take))}
+
+
+def take_names(story: Story) -> PositionNames | ContentNames:
+    return ContentNames(story) if story.line_sheet() else PositionNames(story)
 
 
 class Synthesizer(Protocol):
@@ -183,6 +215,7 @@ class StoryRenderer:
         self.same_words = story.pronunciations().same_words()
         self.cast = story.cast() if story.has(CAST) else None
         self.prompt = PROMPT_STRATEGIES[settings.continuity]()
+        self.names = take_names(story)
 
     def spoken(self, chunk: Chunk) -> str:
         return respell(chunk.text, self.respellings)
@@ -195,9 +228,22 @@ class StoryRenderer:
         key = f"{clip}|{self.spoken(chunk)}|{settings.seed}|{settings.continuity}|{self.sampling(chunk).model_dump_json()}"
         return hashlib.sha1(key.encode()).hexdigest()[:12]
 
-    # Names a chunk by position and speaker, reusing an earlier render with the same content key wherever it sits.
+    def _named(self, index: int, chunk: Chunk, key: str) -> Path:
+        return self.audio_dir / f"{self.names.stem(index, chunk, self.spoken(chunk))}_{key}.wav"
+
+    # A chunk's audio and its state: a take of what it says now, whatever its name, else one that can stand in for it.
+    def find(self, index: int, chunk: Chunk, clip: Path | None) -> tuple[str, Path | None]:
+        key = self.chunk_key(chunk, clip)
+        own = self._named(index, chunk, key)
+        matching = [own] if own.exists() else _rendered(self.audio_dir.glob(f"*_{key}.wav"))
+        if matching:
+            return "current", matching[0]
+        older = self.names.older(index, self.spoken(chunk))
+        return ("outdated", older) if older else ("missing", None)
+
+    # A chunk's path by the story's way of naming takes, bringing along an earlier render with the same content key.
     def chunk_path(self, index: int, chunk: Chunk, key: str, claimed: set[Path]) -> Path:
-        path = self.audio_dir / f"{index + 1:04d}_{slug(chunk.speaker)}_{key}.wav"
+        path = self._named(index, chunk, key)
         if path.exists():
             return path
         earlier = next((p for p in sorted(self.audio_dir.glob(f"*_{key}.wav")) if p != path), None)
@@ -218,27 +264,28 @@ class StoryRenderer:
             return sorted(only)
         pending = []
         for index, (chunk, clip) in enumerate(zip(chunks, clips)):
-            audio = _rendered(self.audio_dir.glob(f"*_{self.chunk_key(chunk, clip)}.wav"))
-            if not audio or (self.retry and implausible_duration(chunk.text, trimmed_seconds(audio[0]))):
+            state, audio = self.find(index, chunk, clip)
+            if state != "current" or audio is None or (self.retry and implausible_duration(chunk.text, trimmed_seconds(audio))):
                 pending.append(index)
         return pending
 
-    # Renders the chunks to_generate lists, moving the audio of the rest to their current positions.
+    # Renders the chunks to_generate lists, each shared take once, moving the audio of the rest to their current names.
     def render(self, client: Synthesizer, chunks: list[Chunk], clips: list[Path | None], only: set[int] | None = None) -> list[Path]:
         pending = set(self.to_generate(chunks, clips, only))
         self.audio_dir.mkdir(parents=True, exist_ok=True)
         self.story.write_render_settings(self.settings)
         previous_by_clip: dict[Path | None, Path] = {}
-        paths = []
+        paths, generated = [], set()
 
         for index, (chunk, clip) in enumerate(zip(chunks, clips)):
-            key = self.chunk_key(chunk, clip)
+            key =self.chunk_key(chunk, clip)
             path = self.chunk_path(index, chunk, key, set(paths))
             previous = previous_by_clip.get(clip)
             previous_by_clip[clip] = path
             paths.append(path)
-            if index not in pending:
+            if index not in pending or path in generated:
                 continue
+            generated.add(path)
 
             progress("Chunk", index + 1, len(chunks))
             label = f"Chunk {index + 1}/{len(chunks)} [{chunk.speaker}, {chunk.delivery}]"
@@ -248,6 +295,7 @@ class StoryRenderer:
             partial = path.with_suffix(".partial.wav")
             sf.write(partial, wav, sample_rate)
             partial.replace(path)
+            self.story.remove_take_sounds(path)
             record = RenderRecord(
                 chunk_id=chunk.id, position=index + 1, speaker=chunk.speaker, delivery=chunk.delivery, text=self.spoken(chunk),
                 voice=str(clip) if clip else None, engine=self.settings.model_copy(update={"sampling": self.sampling(chunk)}),
@@ -310,6 +358,7 @@ def trim_chunk_pauses(story: Story, path: Path) -> float:
     partial = path.with_suffix(".partial.wav")
     sf.write(partial, shortened, sample_rate)
     partial.replace(path)
+    story.remove_take_sounds(path)
     record = story.render_record(path)
     if record and record.attempts:
         seconds = round(len(trim(shortened)) / sample_rate, 2)
@@ -409,13 +458,14 @@ def parse_parts(spec: str, total: int) -> list[set[int]]:
 
 
 def part_name(indexes: set[int]) -> str:
-    return f"story_{format_chunk_numbers(indexes).replace(', ', '_')}.mp3"
+    return f"part-{min(indexes) + 1}-{max(indexes) + 1}.mp3"
 
 
 # The audio each rendered chunk is heard with, in its players and the stitch: denoised when asked and through the voice
 # effect the script puts it under and its line's overlay, else the chunk as rendered.
 def heard(story: Story, chunks: list[Chunk], paths: list[Path], denoise: bool) -> list[Path]:
-    return [treated(path, effect, denoise, story.path(HEARD), overlay)
+    shared = take_names(story).shared
+    return [treated(path, effect, denoise, story.path(HEARD), overlay, shared)
             for path, effect, overlay in zip(paths, chunk_effects(story, chunks), chunk_overlays(story, chunks))]
 
 

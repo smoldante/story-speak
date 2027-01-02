@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ import ftfy
 from pydantic import BaseModel, ValidationError
 from story_speak.core.glides import ended_glides
 from story_speak.core.record_db import RecordDb, RowKey
+from story_speak.text.script_lines import Paragraph, read_paragraphs
 from story_speak.core.schema import (
     ATTRIBUTED,
     AUDIO,
@@ -53,6 +55,8 @@ from story_speak.core.schema import (
     PASS_BY_NAME,
     QUESTIONS,
     PRONUNCIATIONS,
+    LINE_SHEET,
+    LineSheet,
     RENDER_OPTIONS,
     RENDER_SETTINGS,
     SEGMENT_EDITS,
@@ -64,6 +68,7 @@ from story_speak.core.schema import (
     FolderMeta,
     CleanedParagraph,
     CleanOptions,
+    NEW_STORY_CLEAN_OPTIONS,
     EngineSettings,
     QuestionKind,
     QuestionRecord,
@@ -74,6 +79,7 @@ from story_speak.core.schema import (
     ReviewQuestion,
     SegmentEdit,
     SegmentedParagraph,
+    TakeSounds,
     VOICE_CHANGES,
     LineOverlay,
     VoiceChange,
@@ -130,17 +136,24 @@ ROW_KEYS: dict[str, RowKey] = {
 STORY_FORMAT_VERSION = 1
 
 
-# Creates a story's work folder from its raw text, which becomes original.txt for clean to read; never replaces a story.
-def import_story(work_root: Path, name: str, text: str, fix_encoding: bool = False) -> "Story":
+# The story a new name stands for, its folder not made yet; refuses a name that's taken.
+def unused_story(work_root: Path, name: str) -> "Story":
     if not re.search(r"[A-Za-z0-9]", name):
         raise ValueError("Give the story a name with at least one letter or digit.")
-    if not text.strip():
-        raise ValueError("That file is empty. Pick the story's .txt file.")
     story = Story(work_root / slug(name))
     if story.work.exists():
         raise ValueError(f"A story named {story.name} already exists. Pick another name.")
+    return story
+
+
+# Creates a story's work folder from its raw text, which becomes original.txt for clean to read; never replaces a story.
+def import_story(work_root: Path, name: str, text: str, fix_encoding: bool = False) -> "Story":
+    if not text.strip():
+        raise ValueError("That file is empty. Pick the story's .txt file.")
+    story = unused_story(work_root, name)
     story.work.mkdir(parents=True)
     story.write_format()
+    story.write_clean_options(NEW_STORY_CLEAN_OPTIONS)
     story.write_original(ftfy.fix_text(text, uncurl_quotes=False) if fix_encoding else text)
     return story
 
@@ -345,7 +358,7 @@ class Story(RecordFolder):
     def status(self, pass_name: str) -> PassStatus:
         step = PASS_BY_NAME[pass_name]
         made = [self.changed_at(name) for name in step.outputs]
-        if None in made:
+        if not made or None in made:
             return "current" if step.optional else "not run"
         exact = {"attribute": self.unattributed, "chunk": self.unchunked}.get(pass_name)
         if exact:
@@ -372,6 +385,12 @@ class Story(RecordFolder):
 
     def original(self) -> str:
         return self._text(ORIGINAL)
+
+    # The original's paragraphs as clean numbers them, reading script lines or ignoring line breaks as the story's clean
+    # options say.
+    def original_paragraphs(self) -> list[Paragraph]:
+        options = self.clean_options()
+        return read_paragraphs(self.original(), options.script_lines, options.ignore_line_breaks)
 
     def write_original(self, text: str):
         self._put_text(ORIGINAL, text)
@@ -435,6 +454,9 @@ class Story(RecordFolder):
 
     def save_segment_edit(self, row: SegmentEdit):
         self._save(SEGMENT_EDITS, row)
+
+    def write_segment_edits(self, rows: list[SegmentEdit]):
+        self._write(SEGMENT_EDITS, rows)
 
     # The segments the script is built from: each paragraph as written or hand edited.
     def script_segments(self) -> list[SegmentedParagraph]:
@@ -507,6 +529,25 @@ class Story(RecordFolder):
 
     def remove_render_record(self, wav: Path):
         self.remove(self._render_record_name(wav))
+        self.remove_take_sounds(wav)
+
+    def _take_sounds_name(self, wav: Path) -> str:
+        return os.path.relpath(wav.with_suffix(".sounds"), self.root)
+
+    def take_sounds(self, wav: Path) -> TakeSounds | None:
+        return self._optional(TakeSounds, self._take_sounds_name(wav))
+
+    def write_take_sounds(self, wav: Path, sounds: TakeSounds):
+        self._put(self._take_sounds_name(wav), sounds)
+
+    # The text file a take's timings are written to: audio/0001_x.wav has audio/0001_x.txt.
+    def sounds_file(self, wav: Path) -> Path:
+        return wav.with_suffix(".txt")
+
+    # Forgets a take's timings, once its audio changes or goes.
+    def remove_take_sounds(self, wav: Path):
+        self.remove(self._take_sounds_name(wav))
+        self.sounds_file(wav).unlink(missing_ok=True)
 
     # Render records whose take's wav is gone.
     def orphans(self) -> list[Orphan]:
@@ -519,8 +560,19 @@ class Story(RecordFolder):
         if record is None:
             return
         self.write_render_record(target, record)
+        if sounds := self.take_sounds(source):
+            self.write_take_sounds(target, sounds)
+        if self.sounds_file(source).is_file():
+            shutil.copyfile(self.sounds_file(source), self.sounds_file(target))
         if not keep_source:
             self.remove_render_record(source)
+
+    # The sheet a story was made from, or None for a story that's prose.
+    def line_sheet(self) -> LineSheet | None:
+        return self._optional(LineSheet, LINE_SHEET)
+
+    def write_line_sheet(self, sheet: LineSheet):
+        self._put(LINE_SHEET, sheet)
 
     def pronunciations(self) -> Pronunciations:
         return self._optional(Pronunciations, PRONUNCIATIONS) or Pronunciations()

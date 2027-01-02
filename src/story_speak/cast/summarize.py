@@ -5,7 +5,6 @@ from story_speak.cast.cast_edits import set_description
 from story_speak.text.chapters import ChapterRange, chapter_ranges, script_fingerprint, speakers_in
 from story_speak.core.util import tagged
 from story_speak.core.schema import NARRATOR, AttributedParagraph, Cast, Chapters, ChapterSummary
-from story_speak.text.segment import split_paragraphs
 from story_speak.core.store import Story
 
 SUMMARIZE_SYSTEM = """You summarize one chapter of a story in two ways.
@@ -62,7 +61,7 @@ def _rows_in(r: ChapterRange, attributed: dict[int, AttributedParagraph]) -> lis
 def summarize_chapters(story: Story, client, numbers: set[int] | None = None, progress=lambda n, total: None) -> list[str]:
     cast = story.cast()
     attributed = {row.paragraph: row for row in story.attributed()}
-    count = len(split_paragraphs(story.original()))
+    count = len(story.original_paragraphs())
     ranges = chapter_ranges(story.chapters(), count, story.paragraph_map()["clean_of"])
     unknown = sorted((numbers or set()) - {r.number for r in ranges})
     if unknown:
