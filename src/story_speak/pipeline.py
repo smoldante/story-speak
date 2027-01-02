@@ -57,6 +57,7 @@ from story_speak.core.schema import (
     CLEANED_TEXT,
     DELIVERIES,
     ENGINE_TEXT_PLANS,
+    LINES,
     NARRATOR,
     FULL_RUN,
     ORIGINAL,
@@ -738,8 +739,10 @@ def run_render(args):
         for stale in set(story.path(AUDIO).glob("*.wav")) - set(paths):
             stale.unlink()
             story.remove_render_record(stale)
+    if story.line_sheet():
+        write_lines(story, story.path(LINES), args.sounds)
 
-    unrendered = [i + 1 for i, path in enumerate(paths) if not path.exists()]
+    unrendered =[i + 1 for i, path in enumerate(paths) if not path.exists()]
     if unrendered:
         print(f"Not reassembling {STORY_AUDIO}: {len(unrendered)} chunks have no audio yet. Render the rest to finish it.")
         return
@@ -758,14 +761,57 @@ def run_import_lines(args):
 
 
 def run_export_lines(args):
+    write_lines(story_at(args.work), args.folder, args.sounds)
+
+
+# Exports a line sheet story's lines to folder and prints what was left out, doubtful or removed. sounds says whether to
+# time their sounds; None goes by the story's choice.
+def write_lines(story: Story, folder: Path, sounds: bool | None):
+    from story_speak.audio.sounds import SoundTimer
     from story_speak.line_sheets import export_lines
 
-    report = export_lines(story_at(args.work), args.folder)
-    print(f"Wrote {report.written} lines to {args.folder}")
+    timed = story.render_options().sounds if sounds is None else sounds
+    report = export_lines(story, folder, SoundTimer() if timed else None)
+    print(f"Wrote {report.written} lines to {folder}")
     for label, ids in [("No current audio, so left out", report.unspoken), ("Kept a take that failed a check; listen to it", report.broken),
-                       ("Removed, as no line has them now", report.removed)]:
+                       ("Laughs, sighs or other tags, timed under tags as they have no mouth movement", report.tagged),
+                       ("Left without sound timings", report.untimed), ("Removed, as no line has them now", report.removed)]:
         if ids:
             print(f"{label} ({len(ids)}): {', '.join(ids)}")
+
+
+# Times the sounds in chunks' current audio, into a text file beside each wav.
+def run_timings(args):
+    from story_speak.audio.render import chunk_states, format_chunk_numbers, parse_chunk_numbers, respell
+    from story_speak.audio.sounds import SoundError, SoundTimer
+
+    story = story_at(args.work)
+    chunks = story.chunk_plan().chunks
+    if story.unchunked():
+        raise SystemExit("The script changed since chunking, so chunk numbers may point at other lines. Run chunk first.")
+    try:
+        picked = sorted(parse_chunk_numbers(args.only, len(chunks)) if args.only else range(len(chunks)))
+    except ValueError as e:
+        raise SystemExit(str(e))
+    cast = story.cast()
+    clips = [resolve_voice(cast, story.work, c.speaker, c.delivery, c.kind).clip for c in chunks]
+    states, respellings = chunk_states(story, chunks, clips, story.render_settings()), story.pronunciations().respellings
+    timer, written, silent = SoundTimer(), 0, set()
+    for n, index in enumerate(picked, 1):
+        progress("Timing", n, len(picked))
+        state, take = states[index]
+        if state != "current" or take is None:
+            silent.add(index)
+            continue
+        record = story.render_record(take)
+        try:
+            timer.write_file(story, take, record.text if record else respell(chunks[index].text, respellings))
+            written += 1
+        except SoundError as e:
+            print(f"Chunk {index + 1} has no timings: {e}")
+    print(f"Wrote timings for {written} chunks beside their wavs in {story.path(AUDIO)}")
+    if silent:
+        print(f"No current audio, so not timed: chunks {format_chunk_numbers(silent)}. Render them first.")
 
 
 def report_voice_fallbacks(resolved: list):
@@ -876,6 +922,12 @@ def add_render_arguments(parser: argparse.ArgumentParser, settings: Settings):
     parser.add_argument("--no-word-check", action="store_true", help="don't hear each take back with Whisper to catch wrong words")
     parser.add_argument("--denoise", action=argparse.BooleanOptionalAction,
                         help="take the vocoder's static off story.mp3 (default: the story's choice on the Output tab)")
+    add_sounds_argument(parser)
+
+
+def add_sounds_argument(parser: argparse.ArgumentParser):
+    parser.add_argument("--sounds", action=argparse.BooleanOptionalAction,
+                        help="time each sound of a line sheet's lines in lines.json (default: the story's choice on the Output tab)")
 
 
 def add_writer_arguments(parser: argparse.ArgumentParser, settings: Settings):
@@ -992,9 +1044,15 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     sheet.add_argument("--voice", help="the library voice that says the lines; otherwise the one it has")
     sheet.set_defaults(run=run_import_lines)
 
-    export = passes.add_parser("export-lines", help="write a line sheet story's audio as one mp3 per line; not part of `run`")
+    timings = passes.add_parser("timings", help="write when each speech sound is heard to a text file beside each chunk's wav; not part of `run`")
+    timings.add_argument("work", type=Path)
+    timings.add_argument("--only", help="time just these chunks, e.g. '4, 9-11'; otherwise every chunk with current audio")
+    timings.set_defaults(run=run_timings)
+
+    export = passes.add_parser("export-lines",help="write a line sheet story's audio as one mp3 per line; not part of `run`")
     export.add_argument("work", type=Path)
     export.add_argument("folder", type=Path)
+    add_sounds_argument(export)
     export.set_defaults(run=run_export_lines)
 
     review = passes.add_parser("review", help="answer questions that took their default")

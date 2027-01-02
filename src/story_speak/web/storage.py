@@ -5,7 +5,7 @@ from functools import cached_property
 from pathlib import Path
 
 from story_speak.core.record_db import LEGACY_DIR
-from story_speak.core.schema import AUDIO, BRANCHES, HEARD, ORIGINAL, PARTS, STORY_AUDIO
+from story_speak.core.schema import AUDIO, BRANCHES, HEARD, LINES, ORIGINAL, PARTS, STORY_AUDIO
 from story_speak.core.store import Story
 from story_speak.web.views import cast_of, chunks_of, story_chunk_states
 
@@ -77,6 +77,15 @@ def _remove_unused_takes(f: Folder):
         f.story.remove_render_record(take)
 
 
+def _timing_files(f: Folder) -> list[Path]:
+    return [p for take in f.takes if (p := f.story.sounds_file(take)).is_file()]
+
+
+def _remove_timing_files(f: Folder):
+    for path in _timing_files(f):
+        path.unlink(missing_ok=True)
+
+
 CATEGORIES = [
     Category("records", "Text and records", "The story's text and its database: cleaned text, script, cast, chunks and reviews.",
              _records),
@@ -85,12 +94,16 @@ CATEGORIES = [
     Category("unused-takes", "Unused takes", "Rendered audio no chunk plays any more: older takes of lines rechunked or "
              "rendered again. A full render removes them too. Counted once the story is chunked and up to date.",
              lambda f: f.unused_takes, _remove_unused_takes),
+    Category("timings", "Sound timings", "When each speech sound in a take is heard, a text file each; time the chunks again on the "
+             "Chunks tab.", _timing_files, _remove_timing_files),
     _folder("heard", "Heard audio", "Takes denoised and through their voice effects as the story plays them, made again when a chunk plays "
             "or the story is stitched.", HEARD),
     _folder("previews", "Line previews", "Lines spoken from the Cast tab, spoken again when you ask for them.", PREVIEWS),
     _file("story-mp3", "story.mp3", "The whole story stitched; a render run stitches it again, with no model once every "
           "chunk has its audio.", STORY_AUDIO),
     _folder("parts", "Stitched parts", "Chunk ranges stitched on the Output tab; stitch them again there.", PARTS),
+    _folder("lines", "Separate lines", "A line sheet's lines, one mp3 each, and their index; a render run writes them again, "
+            "with no model once every chunk has its audio.", LINES),
     _folder("logs", "Job logs", "What each pass run on this story printed.", LOGS),
     _folder("pre-sqlite", "Files from before the database", "The record files this story had before it moved to its "
             "database, kept as they were when it was taken in.", LEGACY_DIR),

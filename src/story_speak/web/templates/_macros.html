@@ -25,13 +25,19 @@
 {% endmacro %}
 
 
-{% macro toolbar(name, pass_name, extra="", can_run=true) %}
+{# How a render carries the voice from chunk to chunk; a line sheet's lines are heard apart, so it has no choice to make. #}
+{% macro continuity_picker(line_sheet) %}{% if not line_sheet %}
+<label class="inline">continuity <select name="continuity"><option>rolling</option><option>fixed</option></select></label>
+{% endif %}{% endmacro %}
+
+
+{% macro toolbar(name, pass_name, extra="", can_run=true, line_sheet=none) %}
 <div class="toolbar">
   <a class="button" href="">Refresh</a>
   <form id="run-{{ pass_name }}" hx-post="/story/{{ name|urlencode }}/run/{{ pass_name }}" hx-target="next .note-slot" hx-swap="innerHTML">
     {% if pass_name == "render" %}
     <label class="inline">first <input type="number" name="limit" value="0" min="0" class="narrow"> chunks (0 = all)</label>
-    <label class="inline">continuity <select name="continuity"><option>rolling</option><option>fixed</option></select></label>
+    {{ continuity_picker(line_sheet) }}
     {% elif pass_name == "cast" %}
     <label class="inline" title="strict caps aliases during generation, then drops long, one-off and affectionate ones">aliases <select name="cast_style"><option>loose</option><option>strict</option></select></label>
     {% endif %}

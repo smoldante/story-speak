@@ -56,26 +56,36 @@ instead of the story's.
 
 ## Separate lines
 
-`import-lines` takes lines that aren't a story, such as a game's dialogue, and `export-lines` gives each back as its own
-mp3. In between it's a story like any other: change deliveries on the Script tab, and hear and redo takes on the Chunks
-tab.
+A line sheet holds lines that aren't a story, such as a game's dialogue, and rendering it gives each back as its own mp3.
+In between it's a story like any other: change deliveries on the Script tab, and hear and redo takes on the Chunks tab.
+In the viewer, use New line sheet on the Stories page, then render. Or from a terminal:
 
 ```sh
 uv run story-pipeline import-lines lines.json work/my-lines --voice bright-alto
 uv run story-pipeline chunk work/my-lines
 uv run story-pipeline render work/my-lines
-uv run story-pipeline export-lines work/my-lines path/to/folder
 ```
 
 ```json
 {"speaker": "Beth", "lines": [{"id": "greet_1", "text": "Good morning, Tom.", "delivery": "tender"}]}
 ```
 
-- **Importing again** updates the same story. Lines you edited keep their edits, wherever they moved to; the others take
+- **Updating:** use Update script on the Stories page, or `import-lines` into the same folder, then render. Lines are matched
+  by id, or by text when the id is new. The viewer warns first when the speaker changes, most ids are new or most lines are
+  gone, or when the sheet rewords a line whose wording you edited; `import-lines` doesn't. Where the sheet's text for a line
+  hasn't changed, your wording stays; where it has, the sheet's wins. Lines you edited keep their edits, wherever they moved to; the others take
   the sheet's delivery. Only new or changed lines render.
 - **Continuity** is always fixed, since the lines aren't heard one after another.
-- **Exporting** writes `<id>.mp3` per line and `lines.json`, which says what each file says. It leaves out lines with no
-  current audio, names the takes that failed a check, and removes files for lines that are gone.
+- **Passes:** the viewer only runs carry, chunk and render on a line sheet, as the others would guess at what the sheet says.
+- **Every render** writes `<id>.mp3` per line to the story's `lines/`, and `lines.json`, which says what each file says.
+  It leaves out lines with no current audio, names the takes that failed a check, and removes files for lines that are
+  gone. `export-lines work/my-lines path/to/folder` writes the same to another folder.
+- **Sound timings** for lip-sync are off until you tick them on the Output tab, or pass `--sounds` to `render` or
+  `export-lines`. Each line in `lines.json` then also has `"sounds": [["hh", 0.12, 0.17], ...]`: each speech sound in ARPAbet,
+  with its start and end in seconds of the mp3. A laugh, sigh or other tag has no speech sounds, so it's listed under
+  `"tags": [["laugh", 0.0, 0.7]]` instead. A line whose audio doesn't fit its words has no `sounds`, and the log says why.
+  It runs on the CPU with a model downloaded on first use (95 MB), and only times takes that are new or changed. Words the
+  dictionary lacks need `espeak-ng`.
 
 ## Questions and review
 

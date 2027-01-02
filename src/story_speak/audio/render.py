@@ -248,6 +248,7 @@ class StoryRenderer:
             partial = path.with_suffix(".partial.wav")
             sf.write(partial, wav, sample_rate)
             partial.replace(path)
+            self.story.remove_take_sounds(path)
             record = RenderRecord(
                 chunk_id=chunk.id, position=index + 1, speaker=chunk.speaker, delivery=chunk.delivery, text=self.spoken(chunk),
                 voice=str(clip) if clip else None, engine=self.settings.model_copy(update={"sampling": self.sampling(chunk)}),
@@ -310,6 +311,7 @@ def trim_chunk_pauses(story: Story, path: Path) -> float:
     partial = path.with_suffix(".partial.wav")
     sf.write(partial, shortened, sample_rate)
     partial.replace(path)
+    story.remove_take_sounds(path)
     record = story.render_record(path)
     if record and record.attempts:
         seconds = round(len(trim(shortened)) / sample_rate, 2)

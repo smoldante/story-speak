@@ -56,7 +56,13 @@
         {% if take.longest_pause > max_pause %}<span class="badge warn">paused {{ take.longest_pause }}s</span>
         <button class="small" title="Cut this pause down in the audio, without rendering again" hx-post="/story/{{ name|urlencode }}/chunks/trim-pauses"
                 hx-vals='{"numbers": "{{ row.number }}"}' hx-target="#chunk-note" hx-swap="innerHTML">trim</button>{% endif %}{% endif %}
-        {% if row.details and row.details.pauses_trimmed %}<span class="badge" title="seconds of silence cut from its long pauses">trimmed {{ row.details.pauses_trimmed }}s</span>{% endif %}      </div>
+        {% if row.details and row.details.pauses_trimmed %}<span class="badge" title="seconds of silence cut from its long pauses">trimmed {{ row.details.pauses_trimmed }}s</span>{% endif %}
+        {% if row.timing == "timed" %}<span class="badge" title="Its sound timings are in {{ row.path.stem }}.txt, beside its wav">timed</span>
+        {% elif row.timing == "unfit" %}<span class="badge warn" title="Its audio doesn't fit its words well enough to time; a new take may">no timings</span>
+        {% elif row.timing is not none %}<button class="small" title="Write when each speech sound is heard to a text file beside this chunk's wav"
+                hx-post="/story/{{ name|urlencode }}/chunks/timings" hx-vals='{"numbers": "{{ row.number }}"}'
+                hx-target="#chunk-note" hx-swap="innerHTML">time</button>{% endif %}
+      </div>
       <div class="player">
         {% if row.heard %}<audio controls preload="none" src="{{ media_url(row.heard) }}"></audio>{% endif %}
         {% if row.job %}

@@ -314,8 +314,8 @@ document.addEventListener("input", (event) => {
   const button = document.querySelector(field.dataset.count);
   if (!(button instanceof HTMLElement)) return;
   const count = countNumbers(field.value, Number(field.dataset.total));
-  const noun = button.dataset.noun;
-  (button.querySelector(".label") ?? button).textContent = count === null ? `Render these ${noun}s` : `Render ${count} ${noun}${count === 1 ? "" : "s"}`;
+  const { noun, verb = "Render" } = button.dataset;
+  (button.querySelector(".label") ?? button).textContent = count === null ? `${verb} these ${noun}s` : `${verb} ${count} ${noun}${count === 1 ? "" : "s"}`;
 });
 
 // A toast clears itself a few seconds after its last message, unless it's an error, which stays until the next one.

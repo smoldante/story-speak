@@ -48,7 +48,7 @@ from story_speak.core.profiler import SLOW_REQUEST_SECONDS, slug as profiler_slu
 from story_speak.cast.reviews import REVIEWS, StoryFiles, answer_question, edit_cleaned, settle_questions
 from story_speak.core.schema import (
     BRANCH_SEP, CAST, CHAPTER_SUGGESTIONS, DELIVERIES, EQ_PRESET_NOTES, EVENT_TAGS, NARRATOR, ORIGINAL, PASSES, STORY_AUDIO, UNKNOWN, Answer, AttributedParagraph, Cast, Chapters, CleanOptions, Eq, Narrator,
-    GLIDES, MAX_STRENGTH, NO_EFFECT, PRONOUNS, Pronunciations, SegmentEdit, SegmentedParagraph, SpanKind, VoiceEffect,
+    GLIDES, LINES, MAX_STRENGTH, NO_EFFECT, PRONOUNS, Pronunciations, SegmentEdit, SegmentedParagraph, SpanKind, VoiceEffect,
     ENGINE_TEXT_PLANS, NEW_STORY_CLEAN_OPTIONS,
 )
 from story_speak.tools import playground as playground_steps
@@ -62,8 +62,9 @@ from story_speak.core.settings import SETTINGS_PATH, save_settings, settings_fro
 from story_speak.cast.speakers import SPEAKER_CONFIDENCE
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from story_speak.lab.jobs import in_progress, submit_prepare, submit_speak, submit_transcribe, submit_transcribe_clip
-from story_speak.core.store import Branch, RecordFolder, Story, StoryError, VoiceLab, import_story, slug, story_named
-from story_speak.runtime.story_jobs import attributing, cleaning, queued_targets, submit_passes
+from story_speak.core.store import Branch, RecordFolder, Story, StoryError, VoiceLab, import_story, slug, story_named, unused_story
+from story_speak.line_sheets import exported_lines, import_lines, parse_line_sheet, replaced_wording, sheet_warnings
+from story_speak.runtime.story_jobs import LINE_SHEET_PASSES, attributing, cleaning, queued_targets, submit_passes
 from story_speak.audio.voices import library_voices, voice_library, voice_named_for
 
 HERE = Path(__file__).resolve().parent
@@ -424,7 +425,8 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
     except ValueError as e:
         raise HTTPException(404, str(e))
     chapter = str(within.number) if within else ""
-    context = {"name": name, "tab": tab, "q": q, "chips": story_chips(story),
+    sheet = story.line_sheet()
+    context = {"name": name, "tab": tab, "q": q, "chips": story_chips(story), "line_sheet": sheet,
                "at": at, "chapter": chapter, "chapters": views.chapter_ranges_of(story), **story.paragraph_map()}
     segments = within.segments if within else None
     paged = lambda rows: views.paginate(rows, views.page_holding([r.paragraph for r in rows], at) if at is not None else page)
@@ -473,9 +475,10 @@ def story_tab(request: Request, name: str, tab: str, q: str = "", page: str = "1
         context.update(questions_context(story, topic, within))
     elif tab == "output":
         context.update(mp3=story.path(STORY_AUDIO), parts=views.parts_of(story), chunk_count=len(views.chunks_of(story)),
-                       denoise=story.render_options().denoise, chapter_parts=views.chapter_parts(story))
+                       options=story.render_options(), chapter_parts=views.chapter_parts(story),
+                       lines_folder=story.path(LINES).resolve(), exported=exported_lines(story.path(LINES)))
     elif tab == "run":
-        context.update(panel=views.job_panel(runner))
+        context.update(panel=views.job_panel(runner), passes=[p for p in PASS_NAMES if not sheet or p in LINE_SHEET_PASSES])
     elif tab == "storage":
         context.update(usage=storage.usage(story))
     return render_page(request, f"{tab}.html", warnings=story.skipped, **context)
@@ -993,8 +996,8 @@ def run_pass(name: str, pass_name: str, fresh: str | None = Form(None), limit: i
     return queue(name, passes, pass_options(fresh, limit, continuity, cast_style))
 
 
-@app.post("/story/{name}/chunks/rerender", response_class=HTMLResponse)
-def rerender_chunks(name: str, numbers: str = Form(""), continuity: str = Form("rolling"), retry: str | None = Form(None)):
+# Queues a pass on the chunks named by number, once the numbers are known to point at today's chunks.
+def queue_chunks(name: str, pass_name: str, numbers: str, options: dict) -> Response:
     story = open_story(name)
     if story.unchunked():
         return HTMLResponse('<span class="note error">The script changed since chunking, so these chunk numbers may '
@@ -1004,10 +1007,21 @@ def rerender_chunks(name: str, numbers: str = Form(""), continuity: str = Form("
     except ValueError as e:
         return HTMLResponse(f'<span class="note error">{e}</span>')
     if not numbers.strip():
-        return HTMLResponse('<span class="note error">Type the chunk numbers to render, e.g. 4, 9-11.</span>')
-    response = queue(name, ["render"], {"only": numbers.strip(), "continuity": continuity, "retry": retry is not None})
+        return HTMLResponse('<span class="note error">Type the chunk numbers, e.g. 4, 9-11.</span>')
+    response = queue(name, [pass_name], {"only": numbers.strip(), **options})
     response.headers["HX-Trigger"] = "job-started, refresh-chunks"
     return response
+
+
+@app.post("/story/{name}/chunks/rerender", response_class=HTMLResponse)
+def rerender_chunks(name: str, numbers: str = Form(""), continuity: str = Form("rolling"), retry: str | None = Form(None)):
+    return queue_chunks(name, "render", numbers, {"continuity": continuity, "retry": retry is not None})
+
+
+# Times the sounds in these chunks' audio, into a text file beside each wav.
+@app.post("/story/{name}/chunks/timings", response_class=HTMLResponse)
+def time_chunks(name: str, numbers: str = Form("")):
+    return queue_chunks(name, "timings", numbers, {})
 
 
 # Dismisses a word the check flagged on a chunk's kept take (or all of them) as recognition mishearing a fine take.
@@ -1130,6 +1144,14 @@ def save_clean_options(name: str, tone_exclamations: str | None = Form(None), co
         return HTMLResponse('<span class="note ok">Saved.</span>')
     return HTMLResponse(f'<span class="note ok">Saved. Run clean to rewrite the {redo} paragraph{"s" if redo != 1 else ""} '
                         'cleaned the other way; hand edits to them are replaced.</span>')
+
+
+# Turns timing the sounds of a line sheet's exported lines on or off.
+@app.post("/story/{name}/line-options", response_class=HTMLResponse)
+def save_line_options(name: str, sounds: str | None = Form(None)):
+    story = open_story(name)
+    story.write_render_options(story.render_options().model_copy(update={"sounds": sounds is not None}))
+    return HTMLResponse('<span class="note ok">Saved. Render to update lines.json; lines with audio aren\'t spoken again.</span>')
 
 
 # Turns denoising this story's audio (chunk players, previews and the stitch) on or off.
@@ -1446,8 +1468,14 @@ def chapter_action(name: str, number: int, action: str, continuity: str = Form("
 
 
 @app.get("/stories", response_class=HTMLResponse)
-def stories_page(request: Request, error: str = ""):
-    return render_page(request, "stories.html", name=None, stories=views.story_rows(root()), error=error)
+def stories_page(request: Request):
+    return stories_with(request)
+
+
+# The Stories page, with the dialog whose import failed open on its error.
+def stories_with(request: Request, error: str = "", sheet_error: str = "") -> HTMLResponse:
+    return render_page(request, "stories.html", name=None, stories=views.story_rows(root()), error=error, sheet_error=sheet_error,
+                       voices=library_voices(Path(settings().voices)))
 
 
 # Copies an uploaded story file into a new work folder as its original.txt, then opens the story's Run tab.
@@ -1463,7 +1491,42 @@ async def import_upload(request: Request, file: UploadFile = File(...), name: st
         error = str(e)
     else:
         return RedirectResponse(f"/story/{quote(story.name)}/run", status_code=303)
-    return stories_page(request, error)
+    return stories_with(request, error=error)
+
+
+# Makes a new story from an uploaded line sheet, then opens its Run tab, ready to render.
+@app.post("/stories/lines", response_class=HTMLResponse)
+async def import_sheet_upload(request: Request, file: UploadFile = File(...), name: str = Form(""), voice: str = Form("")):
+    try:
+        sheet = parse_line_sheet(await file.read(), file.filename or "That file")
+        story = import_lines(unused_story(root(), name.strip() or Path(file.filename or "").stem), sheet,
+                             Path(settings().voices).resolve(), voice or None)
+    except (ValueError, StoryError) as e:
+        return stories_with(request, sheet_error=str(e))
+    return RedirectResponse(f"/story/{quote(story.name)}/run", status_code=303)
+
+
+# Updates a line sheet story from a new version of its sheet, then opens its Run tab. A sheet that looks like the wrong
+# file changes nothing until it's sent again with confirm.
+@app.post("/story/{name}/line-sheet", response_class=HTMLResponse)
+async def update_sheet_upload(request: Request, name: str, file: UploadFile = File(...), confirm: bool = Form(False)):
+    story = open_story(name)
+    before = story.line_sheet()
+    if before is None:
+        return note_html("error", f"{name} didn't come from a line sheet, so there's no sheet to update.")
+    if any(j.scope == "story" and j.subject == name and j.status in ("queued", "running") for j in runner.jobs):
+        return note_html("error", f"A job is queued or running on {name}. Wait for it or stop it, then update.")
+    try:
+        sheet = parse_line_sheet(await file.read(), file.filename or "That file")
+        warnings = sheet_warnings(before, sheet)
+        if replaced := replaced_wording(story, sheet):
+            warnings.append(f"The new file replaces wording you edited in {len(replaced)} line{'s' if len(replaced) != 1 else ''}: {', '.join(replaced)}.")
+        if warnings and not confirm:
+            return render_page(request, "_sheet_warnings.html", name=None, warnings=warnings)
+        import_lines(story, sheet, Path(settings().voices).resolve())
+    except StoryError as e:
+        return note_html("error", f"{e} Nothing was changed.")
+    return HTMLResponse(headers={"HX-Redirect": f"/story/{quote(name)}/run"})
 
 
 # The status chips above a story's tabs, redrawn by app.js after any change made on the page.

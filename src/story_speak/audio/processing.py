@@ -11,6 +11,8 @@ from story_speak.audio.effects import effect_filters, glide_filters
 from story_speak.core.schema import HeardEffect
 
 DENOISE_FILTER = "afftdn=nr=12:nf=-50:tn=1"
+# How much later the denoiser's output runs than its input, at any sample rate.
+DENOISE_DELAY_SECONDS = 0.025
 TRIM_TOP_DB = 40
 MIN_CHARS_PER_SECOND = 7
 MAX_CHARS_PER_SECOND = 35

@@ -18,6 +18,7 @@ from story_speak.runtime.jobs import Job, JobRunner, remaining_seconds
 from story_speak.audio.effects import effect_named, heard_effect, load_library, strength_problem
 from story_speak.audio.voice_changes import chunk_effects, chunk_overlays, glide_marks, line_effects, line_overlays
 from story_speak.audio.render import assemble, heard, speak, chunk_states, format_chunk_numbers, parse_parts, part_name, respell
+from story_speak.audio.sounds import timing_state
 from story_speak.cast.reviews import REVIEWS, StoryFiles
 from story_speak.core.schema import (
     AUDIO,
@@ -110,7 +111,7 @@ def story_row(story: Story) -> dict:
     words = Counter({row.paragraph: sum(len(s.text.split()) for s in row.spans if s.action != "drop") for row in rows})
     chapters = [{"title": r.title, "words": sum(words[p] for p in r.segments)} for r in chapter_ranges_of(story)]
     return {
-        "name": story.name, "branches": len(story.branches()), "open_questions": len(story.open_questions()),
+        "name": story.name, "line_sheet": story.line_sheet() is not None, "branches": len(story.branches()), "open_questions": len(story.open_questions()),
         "next": next((p.name for p in FULL_RUN if story.status(p.name) != "current"), None),
         "words": sum(words.values()), "lines": sum(s.action != "drop" for row in rows for s in row.spans),
         "chapters": chapters, "speakers": speakers_by_lines(rows, cast_of(story)),
@@ -519,12 +520,12 @@ def rendering_chunk(runner: JobRunner, story: str) -> int | None:
     return job.progress.n - 1
 
 
-# True while a job on this story includes chunk or render, and for a few seconds after, so the chunk list keeps
+# True while a job on this story includes chunk, render or timings, and for a few seconds after, so the chunk list keeps
 # refreshing itself.
 def chunks_live(runner: JobRunner, story: str) -> bool:
     recent = time.time() - LIVE_TAIL_SECONDS
     return any(
-        on_story(job, story) and {"chunk", "render"} & set(job.step_names)
+        on_story(job, story) and {"chunk", "render", "timings"} & set(job.step_names)
         and (job.status in ("queued", "running") or (job.finished or 0) > recent)
         for job in runner.jobs
     )
@@ -556,11 +557,13 @@ def chunk_page(runner: JobRunner, story: Story, query: str, page, at: int | None
         page = page_holding([chunks[i].paragraph for i in indexed], at)
     shown = paginate(indexed, page)
     effects, overlays, denoise = chunk_effects(story, chunks), chunk_overlays(story, chunks), story.render_options().denoise
+    timings = {i: timing_state(story, path) for i, (s, path) in enumerate(states) if path and s in ("current", "broken")}
+    untimed = {i for i, timing in timings.items() if not timing}
     rows = [
         {"index": i, "number": i + 1, "chunk": chunks[i],
          "state": "rendering" if i == rendering else "queued" if i + 1 in waiting else states[i][0], "job": waiting.get(i + 1),
          "path": path, "details": render_details(story, path), "effect": effect, "overlay": overlay,
-         "length": length_problem(chunks[i], path) if states[i][0] == "broken" and path else "",
+         "length": length_problem(chunks[i], path) if states[i][0] == "broken" and path else "", "timing": timings.get(i),
          "heard": treated(path, effect, denoise, story.path(HEARD), overlay) if path and path.exists() else path}
         for i in shown.items
         for path, effect, overlay in [(states[i][1], effects[i], overlays[i])]
@@ -573,7 +576,7 @@ def chunk_page(runner: JobRunner, story: Story, query: str, page, at: int | None
         "stale": format_chunk_numbers(stale), "stale_count": len(stale), "total": len(chunks),
         "broken": format_chunk_numbers({i for i, (s, _) in enumerate(states) if s == "broken"}),
         "paused": format_chunk_numbers(long_pauses(story, states)), "retry": story.render_options().retry,
-        "chunking": chunking(runner, story.name),
+        "chunking": chunking(runner, story.name), "untimed": format_chunk_numbers(untimed), "untimed_count": len(untimed),
     }
 
 
