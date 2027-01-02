@@ -81,8 +81,9 @@ uv run story-pipeline render work/my-lines
 - **Every render** writes `<id>.mp3` per line to the story's `lines/`, and `lines.json`, which says what each file says.
   It leaves out lines with no current audio, names the takes that failed a check, and removes files for lines that are
   gone. `export-lines work/my-lines path/to/folder` writes the same to another folder.
-- **Sound timings** for lip-sync are off until you tick them on the Output tab, or pass `--sounds` to `render` or
-  `export-lines`. Each line in `lines.json` then also has `"sounds": [["hh", 0.12, 0.17], ...]`: each speech sound in ARPAbet,
+- **Sound timings** for lip-sync are off until you press Time every line's mp3 on the Chunks tab (or run `timings`), which
+  writes them and keeps them on for later renders. The Output tab turns them on and off, and `--sounds` on `render` or
+  `export-lines` does for one run. Each `<id>.mp3` gets an `<id>.txt` that Audacity imports as labels, and each line in `lines.json` then also has `"sounds": [["hh", 0.12, 0.17], ...]`: each speech sound in ARPAbet,
   with its start and end in seconds of the mp3. A laugh, sigh or other tag has no speech sounds, so it's listed under
   `"tags": [["laugh", 0.0, 0.7]]` instead. A line whose audio doesn't fit its words has no `sounds`, and the log says why.
   It runs on the CPU with a model downloaded on first use (95 MB), and only times takes that are new or changed. Words the

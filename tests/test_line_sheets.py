@@ -10,7 +10,7 @@ from story_speak.audio.render import StoryRenderer, chunk_states
 from story_speak.audio.sounds import MODEL_SOUNDS, SoundTimer, align
 from story_speak.audio.voices import resolve_voice
 from story_speak.cast.script_edits import edit_span
-from story_speak.core.schema import ENGINE_TEXT_PLANS, ChatterboxTurbo, LineOverlay, LineSheet, RenderOptions, SheetLine, VoiceChange
+from story_speak.core.schema import ENGINE_TEXT_PLANS, LINE_SHEET,ChatterboxTurbo, LineOverlay, LineSheet, RenderOptions, SheetLine, VoiceChange
 from story_speak.core.settings import Settings
 from story_speak.core.store import Story, StoryError
 from story_speak.runtime.jobs import Job
@@ -40,7 +40,7 @@ def rechunked(story: Story):
 
 def rendered(story: Story):
     chunks = rechunked(story)
-    story.write_render_options(RenderOptions(denoise=False))
+    story.write_render_options(story.render_options().model_copy(update={"denoise": False}))
     clips = [resolve_voice(story.cast(), story.work, c.speaker, c.delivery, c.kind).clip for c in chunks]
     StoryRenderer(story, ChatterboxTurbo(continuity="fixed")).render(Speaks(), chunks, clips)
 
@@ -318,9 +318,10 @@ def test_chunks_are_timed_by_number_into_files_that_go_with_their_take(tmp_path,
     monkeypatch.setattr(SoundTimer, "log_probs", lambda self, wav, rate: says(("sil", 4), ("n", 6), ("ow", 10)))
     http = TestClient(webapp.app)
     story = import_lines(Story(work / "irene"), sheet(("a", "No.", "neutral"), ("b", "Yes.", "neutral"), ("c", "Know.", "neutral")), library, "irene")
+    story.remove(LINE_SHEET)
     rendered(story)
     page = lambda: http.get("/story/irene/chunks").text
-    wav = lambda number: next(story.path("audio").glob(f"{('no', 'yes', 'know')[number - 1]}_*.wav"))
+    wav = lambda number: next(story.path("audio").glob(f"{number:04d}_*.wav"))
 
     def time_chunks(numbers):
         http.post("/story/irene/chunks/timings", data={"numbers": numbers})
@@ -339,6 +340,34 @@ def test_chunks_are_timed_by_number_into_files_that_go_with_their_take(tmp_path,
     clips = [resolve_voice(story.cast(), story.work, c.speaker, c.delivery, c.kind).clip for c in chunks]
     StoryRenderer(story, ChatterboxTurbo(continuity="fixed")).render(Speaks(), chunks, clips, {0})
     assert not wav(1).with_suffix(".txt").exists() and "Time 2 chunks" in page()
+
+
+# Catches a line sheet's timings landing by its raw takes instead of its mp3s, a later render dropping them, and a timings
+# file staying behind for a line that's gone or no longer fits, or someone else's file being removed.
+def test_a_sheets_timings_go_beside_its_mp3s_and_stay_up_to_date(tmp_path, library, monkeypatch):
+    work, queued = tmp_path / "work", []
+    monkeypatch.setattr(server, "load_settings", lambda: Settings(work_root=str(work), voices=str(library)))
+    monkeypatch.setattr(webapp.runner, "submit", lambda *job: queued.append(job) or Job(1, *job))
+    monkeypatch.setattr(SoundTimer, "log_probs", lambda self, wav, rate: says(("sil", 4), ("n", 6), ("ow", 10)))
+    http = TestClient(webapp.app)
+    story = import_lines(Story(work / "irene"), sheet(("a", "No.", "neutral"), ("b", "Yes.", "neutral"), ("c", "Know.", "neutral")), library, "irene")
+    rendered(story)
+    run = lambda command: (args := pipeline.build_parser(Settings()).parse_args(command)).run(args)
+    texts = lambda: {p.name: p.read_text() for p in (story.work / "lines").glob("*.txt")}
+
+    assert "Time every line's mp3" in http.get("/story/irene/chunks").text
+    http.post("/story/irene/chunks/timings", data={"numbers": "1-3"})
+    run(queued[-1][3][0].prepare()[len(PIPELINE):])
+    labels = "0.04\t0.10\tn\n0.10\t0.20\tow\n"
+    assert texts() == {"a.txt": labels, "c.txt": labels} and not list(story.path("audio").glob("*.txt"))
+    page = http.get("/story/irene/chunks").text
+    assert "0 not timed yet" in page and page.count(">timed<") == 2 and page.count(">no timings<") == 1
+
+    (story.work / "lines" / "notes.txt").write_text("theirs")
+    import_lines(story, sheet(("a", "Yes.", "neutral"), ("d", "No.", "neutral")), library)
+    rendered(story)
+    run(["render", str(story.work), "--services", "external"])
+    assert texts() == {"d.txt": labels, "notes.txt": "theirs"}
 
 
 # Catches a prose story being overwritten by a sheet.

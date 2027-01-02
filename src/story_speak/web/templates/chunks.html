@@ -27,10 +27,16 @@
         (up to two more takes with other seeds). Off: keep the first take and flag it broken, and full renders leave it alone.</label>
     </form>
     <form id="time-chunks" hx-post="/story/{{ name|urlencode }}/chunks/timings" hx-target="#chunk-note" hx-swap="innerHTML">
+      {% if line_sheet %}
+      <input type="hidden" name="numbers" value="1-{{ total }}">
+      <button title="Writes each line's mp3 again with when its speech sounds start and end, for lip-sync, in lines.json and a .txt beside it. Runs on the CPU; nothing is spoken again, and later renders keep the timings up to date.">Time every line's mp3</button>
+      <span class="muted">{{ untimed_count }} not timed yet. Saved in <code>lines/</code>.</span>
+      {% else %}
       <label title="Writes when each speech sound starts and ends, for lip-sync, to a .txt beside each chunk's wav. Runs on the CPU; nothing is rendered.">Chunks
         to time the sounds of <input name="numbers" value="{{ untimed }}" placeholder="e.g. 4, 9-11"
         data-count="#time-button" data-total="{{ total }}"></label>
       <button id="time-button" data-noun="chunk" data-verb="Time">Time {{ untimed_count }} chunk{{ "s" if untimed_count != 1 }}</button>
+      {% endif %}
     </form>
     <div id="chunk-note" class="toast" aria-live="polite"></div>
   </section>

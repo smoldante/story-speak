@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from story_speak.audio.processing import TRIM_TOP_DB
 from story_speak.audio.render import chunk_states, heard, respell
-from story_speak.audio.sounds import SoundError, SoundTimer
+from story_speak.audio.sounds import SoundError, SoundTimer, write_labels
 from story_speak.audio.voice_changes import chunk_effects, chunk_overlays
 from story_speak.audio.voices import library_voices, resolve_voice
 from story_speak.cast.carry_over import SIMILAR_TEXT, carried_line, segmented
@@ -22,6 +22,7 @@ from story_speak.core.schema import (
     Narrator, SegmentedParagraph, SegmentEdit, SheetLine, TimedSound,
 )
 from story_speak.core.store import Story, StoryError
+from story_speak.core.util import progress
 from story_speak.text.segment import split_paragraphs, split_spans
 
 INDEX = "lines.json"
@@ -231,7 +232,7 @@ def _scripted(segment: SegmentedParagraph, line: SheetLine, was: str, speaker: s
 
 # Writes each line's audio as it's heard to folder as <id>.mp3, with an index of what each file says, and removes the
 # files an earlier export's index names that no line has any more. Lines without current audio are left out. With a timer,
-# the index also says when each sound is heard, except in lines it can't time.
+# the index and an <id>.txt beside the mp3 also say when each sound is heard, except in lines it can't time.
 def export_lines(story: Story, folder: Path, timer: SoundTimer | None = None) -> ExportReport:
     sheet = story.line_sheet()
     if sheet is None:
@@ -251,7 +252,12 @@ def export_lines(story: Story, folder: Path, timer: SoundTimer | None = None) ->
 
     folder.mkdir(parents=True, exist_ok=True)
     report, exported = ExportReport(), []
+    for line in exported_lines(folder):
+        if line.sounds is not None:
+            _labels_file(folder, line.id).unlink(missing_ok=True)
     for number, line in enumerate(sheet.lines):
+        if timer:
+            progress("Timing line", number + 1, len(sheet.lines))
         parts = [c for c in chunks if c.paragraph == number]
         if not parts or any(c.id not in audio for c in parts):
             report.unspoken.append(line.id)
@@ -272,6 +278,7 @@ def export_lines(story: Story, folder: Path, timer: SoundTimer | None = None) ->
             continue
         entry.sounds = [s for (sounds, _), place in zip(timed, placed) for s in place.put(sounds)]
         entry.tags = [t for (_, tags), place in zip(timed, placed) for t in place.put(tags)]
+        write_labels(_labels_file(folder, line.id), entry.sounds, entry.tags)
         if entry.tags:
             report.tagged.append(line.id)
     report.written = len(exported)
@@ -312,6 +319,10 @@ def _write_line(output: Path, parts: list[tuple[Path, float]]) -> tuple[float, l
 def exported_lines(folder: Path) -> list[ExportedLine]:
     index = folder / INDEX
     return LineIndex.model_validate_json(index.read_text(encoding="utf-8")).lines if index.is_file() else []
+
+
+def _labels_file(folder: Path, line_id: str) -> Path:
+    return folder / f"{line_id}.txt"
 
 
 def _remove_dropped(folder: Path, kept: set[str]) -> list[str]:

@@ -10,7 +10,7 @@
     render writes them again; after changing a line, its effects or denoise, render to bring them up to date.</p>
   <form hx-post="/story/{{ name|urlencode }}/line-options" hx-trigger="change" hx-target="#lines-note" hx-swap="innerHTML">
     <label class="inline"><input type="checkbox" name="sounds" value="1" {{ 'checked' if options.sounds }}> Time each speech
-      sound in <code>lines.json</code>, for lip-sync</label>
+      sound, for lip-sync, in <code>lines.json</code> and a <code>.txt</code> beside each mp3</label>
   </form>
   <div id="lines-note" class="toast" aria-live="polite"></div>
   {% if options.sounds and exported %}

@@ -557,8 +557,9 @@ def chunk_page(runner: JobRunner, story: Story, query: str, page, at: int | None
         page = page_holding([chunks[i].paragraph for i in indexed], at)
     shown = paginate(indexed, page)
     effects, overlays, denoise = chunk_effects(story, chunks), chunk_overlays(story, chunks), story.render_options().denoise
-    timings = {i: timing_state(story, path) for i, (s, path) in enumerate(states) if path and s in ("current", "broken")}
-    untimed, shared = {i for i, timing in timings.items() if not timing}, take_names(story).shared
+    shared = take_names(story).shared
+    timings = {i: timing_state(story, path, own_file=not shared) for i, (s, path) in enumerate(states) if path and s in ("current", "broken")}
+    untimed = {i for i, timing in timings.items() if not timing}
     rows = [
         {"index": i, "number": i + 1, "chunk": chunks[i],
          "state": "rendering" if i == rendering else "queued" if i + 1 in waiting else states[i][0], "job": waiting.get(i + 1),
@@ -577,6 +578,7 @@ def chunk_page(runner: JobRunner, story: Story, query: str, page, at: int | None
         "broken": format_chunk_numbers({i for i, (s, _) in enumerate(states) if s == "broken"}),
         "paused": format_chunk_numbers(long_pauses(story, states)), "retry": story.render_options().retry,
         "chunking": chunking(runner, story.name), "untimed": format_chunk_numbers(untimed), "untimed_count": len(untimed),
+        "timed_as_lines": shared,
     }
 
 

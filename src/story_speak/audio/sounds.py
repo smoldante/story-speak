@@ -195,14 +195,18 @@ class SoundTimer:
         as_heard = lambda found: [(name, (start + delay) / tempo, (end + delay) / tempo) for name, start, end in found]
         return as_heard(timed.sounds), as_heard(timed.tags)
 
-    # Writes a take's timings beside its wav, a line each: start, end, then the sound or [tag], as Audacity reads labels.
-    def write_file(self, story: Story, take: Path, text: str) -> Path:
+    # Writes a take's timings beside its wav.
+    def write_file(self, story: Story, take: Path, text: str):
         output = story.sounds_file(take)
         output.unlink(missing_ok=True)
         timed = self.take(story, take, text)
-        rows = sorted([*timed.sounds, *((f"[{tag}]", start, end) for tag, start, end in timed.tags)], key=lambda row: row[1])
-        output.write_text("".join(f"{start:.2f}\t{end:.2f}\t{name}\n" for name, start, end in rows), encoding="utf-8")
-        return output
+        write_labels(output, timed.sounds, timed.tags)
+
+
+# Writes timings a line each: start, end, then the sound or [tag], as Audacity reads labels.
+def write_labels(output: Path, sounds: list[TimedSound], tags: list[TimedSound]):
+    rows = sorted([*sounds, *((f"[{tag}]", start, end) for tag, start, end in tags)], key=lambda row: row[1])
+    output.write_text("".join(f"{start:.2f}\t{end:.2f}\t{name}\n" for name, start, end in rows), encoding="utf-8")
 
 
 def _fitting(timed: TakeSounds) -> TakeSounds:
@@ -211,12 +215,15 @@ def _fitting(timed: TakeSounds) -> TakeSounds:
     return timed
 
 
-# Whether a take has its timings file ("timed"), was tried and doesn't fit its words ("unfit"), or neither ("").
-def timing_state(story: Story, take: Path) -> str:
-    if story.sounds_file(take).is_file():
+# Whether a take is timed ("timed"), was tried and doesn't fit its words ("unfit"), or neither (""). own_file says its
+# timings belong in a file beside it, so it isn't timed without one; a line sheet's go with its exported lines.
+def timing_state(story: Story, take: Path, own_file: bool) -> str:
+    if own_file and story.sounds_file(take).is_file():
         return "timed"
     tried = story.take_sounds(take)
-    return "unfit" if tried and tried.confidence < MIN_CONFIDENCE else ""
+    if tried and tried.confidence < MIN_CONFIDENCE:
+        return "unfit"
+    return "timed" if tried and not own_file else ""
 
 
 # onnxruntime sends usage data to Microsoft unless this is set before it loads.

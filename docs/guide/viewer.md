@@ -247,7 +247,8 @@ how many questions are open. The tabs:
     sound, separated by tabs, which Audacity imports as labels; a laugh or other tag has its own line, as `[laugh]`. The
     times are the wav's own, before denoising and effects. A new take or trimmed pauses remove the file. A chunk whose
     audio doesn't fit its words gets none and shows "no timings". `story-pipeline timings work/my-story --only 4,9-11`
-    does the same.
+    does the same. On a line sheet, Time every line's mp3 times the finished files in `lines/` instead (see
+    [Separate lines](running-a-story.md#separate-lines)).
   - **Voice effects:** each chunk shows the effect the script puts it under (♪ beside its delivery), and its player
     plays it through that effect. Effects are set on the Script tab (Voice changes, above), never per chunk.
 - **Questions:** pick an open question, see its context, choose an answer (with text for edit or rewrite answers) and

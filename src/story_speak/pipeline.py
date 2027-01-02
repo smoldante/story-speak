@@ -780,7 +780,8 @@ def write_lines(story: Story, folder: Path, sounds: bool | None):
             print(f"{label} ({len(ids)}): {', '.join(ids)}")
 
 
-# Times the sounds in chunks' current audio, into a text file beside each wav.
+# Times the sounds in chunks' current audio, into a text file beside each wav. A line sheet's finished mp3s are what gets
+# used, so there every line is timed as exported, and stays timed in later renders.
 def run_timings(args):
     from story_speak.audio.render import chunk_states, format_chunk_numbers, parse_chunk_numbers, respell
     from story_speak.audio.sounds import SoundError, SoundTimer
@@ -789,6 +790,10 @@ def run_timings(args):
     chunks = story.chunk_plan().chunks
     if story.unchunked():
         raise SystemExit("The script changed since chunking, so chunk numbers may point at other lines. Run chunk first.")
+    if story.line_sheet():
+        story.write_render_options(story.render_options().model_copy(update={"sounds": True}))
+        write_lines(story, story.path(LINES), True)
+        return
     try:
         picked = sorted(parse_chunk_numbers(args.only, len(chunks)) if args.only else range(len(chunks)))
     except ValueError as e:
@@ -1046,7 +1051,7 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
 
     timings = passes.add_parser("timings", help="write when each speech sound is heard to a text file beside each chunk's wav; not part of `run`")
     timings.add_argument("work", type=Path)
-    timings.add_argument("--only", help="time just these chunks, e.g. '4, 9-11'; otherwise every chunk with current audio")
+    timings.add_argument("--only", help="time just these chunks, e.g. '4, 9-11'; otherwise every chunk with current audio, as for a line sheet always")
     timings.set_defaults(run=run_timings)
 
     export = passes.add_parser("export-lines",help="write a line sheet story's audio as one mp3 per line; not part of `run`")
