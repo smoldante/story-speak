@@ -25,6 +25,8 @@ banner, the job log, the Services page and the Chunks tab update when the server
   expands to the chapter names and each character's lines. New story opens
   a dialog: pick a `.txt` (UTF-8) and name it (the file name by default). It's copied to `work/<name>/original.txt` and
   the story's Run tab opens; nothing runs until you start a pass. An existing story is never replaced.
+  New line sheet does the same for a JSON sheet of separate lines and the voice that says them (see
+  [Separate lines](running-a-story.md#separate-lines)). Update script, on a story made from a sheet, takes a new version of it.
 - **Run:**
   - **Pass buttons:** queue one pass on the selected story, doing only what's missing or out of date. Clean works
     from the story's `original.txt`. Starting a pass over is on its own tab.
@@ -239,6 +241,14 @@ how many questions are open. The tabs:
     have, without rendering again, and re-checks the take (one whose only problem was the pause is no longer broken).
     The seconds cut show as a "trimmed" badge and in `pauses_trimmed` in its render record. Stitch again to hear it in
     the story.
+  - **Sound timings:** Time chunks writes when each speech sound is heard to a text file beside each chunk's wav
+    (`audio/0004_ann_x.txt` for `audio/0004_ann_x.wav`), for lip-sync. The field starts with every chunk that has audio but
+    no timings, and each chunk has its own time button. Each line of the file is a start and end in seconds and an ARPAbet
+    sound, separated by tabs, which Audacity imports as labels; a laugh or other tag has its own line, as `[laugh]`. The
+    times are the wav's own, before denoising and effects. A new take or trimmed pauses remove the file. A chunk whose
+    audio doesn't fit its words gets none and shows "no timings". `story-pipeline timings work/my-story --only 4,9-11`
+    does the same. On a line sheet, Time every line's mp3 times the finished files in `lines/` instead (see
+    [Separate lines](running-a-story.md#separate-lines)).
   - **Voice effects:** each chunk shows the effect the script puts it under (♪ beside its delivery), and its player
     plays it through that effect. Effects are set on the Script tab (Voice changes, above), never per chunk.
 - **Questions:** pick an open question, see its context, choose an answer (with text for edit or rewrite answers) and

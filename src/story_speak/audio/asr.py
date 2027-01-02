@@ -32,7 +32,7 @@ def _words(text: str) -> list[str]:
 
 
 @cache
-def _pronunciations() -> dict[str, list[list[str]]]:
+def pronunciations() -> dict[str, list[list[str]]]:
     import cmudict
 
     return cmudict.dict()
@@ -42,7 +42,7 @@ def _pronunciations() -> dict[str, list[list[str]]]:
 def _sounds(words: str) -> list[str] | None:
     sounds = []
     for word in words.split():
-        known = _pronunciations().get(word)
+        known = pronunciations().get(word)
         if not known:
             return None
         sounds += [_SAME_SOUND.get(p.rstrip("012"), p.rstrip("012")) for p in known[0]]

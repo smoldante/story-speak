@@ -46,11 +46,13 @@ AUDIO = "audio"
 RENDER_SETTINGS = "audio/render.json"
 RENDER_OPTIONS = "audio/options.json"
 PRONUNCIATIONS = "pronunciations.json"
+LINE_SHEET = "line_sheet.json"
 FOLDER_META = "meta.json"
 VOICE_CHANGES = "voice_changes.json"
 HEARD = "audio/heard"
 STORY_AUDIO = "story.mp3"
 PARTS = "parts"
+LINES = "lines"
 CHAPTERS = "chapters.json"
 CHAPTER_SUGGESTIONS = "chapter_suggestions.json"
 BRANCHES = "branches"
@@ -225,6 +227,47 @@ class AttributedParagraph(Record):
         return hashlib.sha1(self.model_dump_json(exclude={"reattribute"}).encode()).hexdigest()[:12]
 
 
+# One line of a sheet another program wrote: its id names the exported file, and delivery is how it's said until you
+# change it on the Script tab.
+class SheetLine(Record):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]*$")
+    text: str = Field(min_length=1)
+    delivery: Delivery = "neutral"
+
+
+# Separate lines one speaker says, such as a game's dialogue. A story made from one keeps it, line n being paragraph n.
+class LineSheet(Record):
+    speaker: str = Field(min_length=1)
+    lines: list[SheetLine] = Field(min_length=1)
+
+
+# A speech sound (ARPAbet, lowercase, no stress) or a tag such as laugh, with its start and end in seconds.
+TimedSound = tuple[str, float, float]
+
+
+# A take's timed sounds and tags, and how well they fit it, from 0 to 1. key names the audio, text and method they came from.
+class TakeSounds(Record):
+    key: str
+    confidence: float
+    sounds: list[TimedSound]
+    tags: list[TimedSound] = []
+
+
+# A line's file. tags are its laughs, sighs and the like, which have no speech sounds to move a mouth to.
+class ExportedLine(Record):
+    id: str
+    text: str
+    file: str
+    seconds: float
+    sounds: list[TimedSound] | None = Field(default=None, exclude_if=lambda sounds: sounds is None)
+    tags: list[TimedSound] | None = Field(default=None, exclude_if=lambda tags: not tags)
+
+
+# What an exported folder's files say; lines.json beside them.
+class LineIndex(Record):
+    lines: list[ExportedLine] = []
+
+
 # How spans' text is prepared for one TTS engine: the normalizer, the most text one call takes, and the pauses between calls.
 class TextPlan(Record):
     normalizer: Literal["nemo-en"]
@@ -347,10 +390,12 @@ EngineSettings = ChatterboxTurbo
 
 # How render treats a take with a problem, set on the Chunks tab: retry it with other seeds, or keep the first take and
 # flag it broken (a later full render then leaves it alone; render it again by number). And, set on the Output tab,
-# whether the story's audio as it's heard (chunk players, previews, story.mp3 and parts) goes through the denoiser.
+# whether the story's audio as it's heard (chunk players, previews, story.mp3 and parts) goes through the denoiser, and
+# whether a line sheet's exported lines come with the timing of their sounds.
 class RenderOptions(Record):
     retry: bool = True
     denoise: bool = True
+    sounds: bool = False
 
 # Turbo stops at about 40 s of audio, which 300 characters stays under.
 ENGINE_TEXT_PLANS: dict[str, TextPlan] = {
@@ -621,6 +666,7 @@ PASSES = [
     Pass("attribute", (SEGMENTS,), (ATTRIBUTED,), "llama", "run"),
     Pass("chunk", (ATTRIBUTED,), (CHUNKS,), None, "run"),
     Pass("render", (CHUNKS, CAST), (STORY_AUDIO,), "chatterbox", "run"),
+    Pass("timings", (), (), None, "keep", optional=True, full_run=False, on_run_page=False),
     Pass("summarize", (ATTRIBUTED,), (CHAPTERS,), "llama", "keep", optional=True, full_run=False),
     Pass("chapters", (CLEANED_TEXT,), (CHAPTER_SUGGESTIONS,), "llama", "keep", optional=True, full_run=False),
     Pass("describe", (), (CAST,), "llama", "keep", optional=True, full_run=False, on_run_page=False),

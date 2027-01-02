@@ -33,6 +33,7 @@ Every pass writes a record you can read and edit, and resumes where it stopped. 
 | `runtime` | the job queue, story job steps, the model services and the llama client |
 | `web` | the FastAPI app, its routes, view helpers, templates and static files |
 | `tools` | offline helpers the app doesn't call |
+| `line_sheets` | separate lines in and out: a sheet becomes a story, its audio one file per line |
 | `pipeline` | the `story-pipeline` CLI: one subcommand per pass |
 
 `web` uses everything and `audio` only `core`. The layering isn't clean yet; four imports run the other way, each inside

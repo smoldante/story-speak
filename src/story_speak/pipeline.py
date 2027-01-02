@@ -57,6 +57,7 @@ from story_speak.core.schema import (
     CLEANED_TEXT,
     DELIVERIES,
     ENGINE_TEXT_PLANS,
+    LINES,
     NARRATOR,
     FULL_RUN,
     ORIGINAL,
@@ -665,7 +666,8 @@ class RenderPlan:
         return StoryRenderer(self.story, self.settings, None, self.retry).to_generate(self.chunks, self.clips, self.only)
 
 
-# What a render run with these arguments works on, refusing a story whose chunks or voices aren't ready.
+# What a render run with these arguments works on, refusing a story whose chunks or voices aren't ready. A line sheet's
+# lines are heard apart, so each starts from the reference clip whatever the continuity asked for.
 def render_plan(args) -> RenderPlan:
     from story_speak.audio.render import parse_chunk_numbers
 
@@ -676,7 +678,8 @@ def render_plan(args) -> RenderPlan:
         raise SystemExit(f"The script changed in paragraphs {format_numbers(set(unchunked))} since chunking, so the chunks "
                          "would say old lines or use a speaker who has left the cast. Run chunk first.")
     sampling = Sampling(temperature=args.temperature, top_p=args.top_p, top_k=args.top_k, repetition_penalty=args.repetition_penalty)
-    settings = ChatterboxTurbo(continuity=args.continuity, seed=args.seed, sampling=sampling)
+    continuity = "fixed" if story.line_sheet() else args.continuity
+    settings = ChatterboxTurbo(continuity=continuity, seed=args.seed, sampling=sampling)
     limit = ENGINE_TEXT_PLANS[settings.engine].max_chars
     if plan.text_plan.max_chars > limit:
         raise SystemExit(f"Chunks go up to {plan.text_plan.max_chars} characters but {settings.engine} takes {limit}. Rerun chunk.")
@@ -732,18 +735,88 @@ def run_render(args):
         paths = renderer.render(TtsClient(args.tts_url), chunks, clips, only)
     except RuntimeError as e:
         raise SystemExit(str(e))
-    if args.limit is None:
+    if args.limit is None and not story.line_sheet():
         for stale in set(story.path(AUDIO).glob("*.wav")) - set(paths):
             stale.unlink()
             story.remove_render_record(stale)
+    if story.line_sheet():
+        write_lines(story, story.path(LINES), args.sounds)
 
-    unrendered = [i + 1 for i, path in enumerate(paths) if not path.exists()]
+    unrendered =[i + 1 for i, path in enumerate(paths) if not path.exists()]
     if unrendered:
         print(f"Not reassembling {STORY_AUDIO}: {len(unrendered)} chunks have no audio yet. Render the rest to finish it.")
         return
     denoise = story.render_options().denoise if args.denoise is None else args.denoise
     assemble(chunks, heard(story, chunks, paths, denoise), story.path(STORY_AUDIO))
     print(f"Wrote {story.path(STORY_AUDIO)}")
+
+
+# Makes a story from a line sheet, or brings one made from an earlier sheet up to date, ready to chunk and render.
+def run_import_lines(args):
+    from story_speak.line_sheets import import_lines, read_line_sheet
+
+    story = import_lines(Story(args.work), read_line_sheet(args.sheet), args.voices, args.voice)
+    sheet = story.line_sheet()
+    print(f"{len(sheet.lines)} lines for {sheet.speaker} in {story.name}, voice {story.cast().characters[0].voice or 'built-in'}")
+
+
+def run_export_lines(args):
+    write_lines(story_at(args.work), args.folder, args.sounds)
+
+
+# Exports a line sheet story's lines to folder and prints what was left out, doubtful or removed. sounds says whether to
+# time their sounds; None goes by the story's choice.
+def write_lines(story: Story, folder: Path, sounds: bool | None):
+    from story_speak.audio.sounds import SoundTimer
+    from story_speak.line_sheets import export_lines
+
+    timed = story.render_options().sounds if sounds is None else sounds
+    report = export_lines(story, folder, SoundTimer() if timed else None)
+    print(f"Wrote {report.written} lines to {folder}")
+    for label, ids in [("No current audio, so left out", report.unspoken), ("Kept a take that failed a check; listen to it", report.broken),
+                       ("Laughs, sighs or other tags, timed under tags as they have no mouth movement", report.tagged),
+                       ("Left without sound timings", report.untimed), ("Removed, as no line has them now", report.removed)]:
+        if ids:
+            print(f"{label} ({len(ids)}): {', '.join(ids)}")
+
+
+# Times the sounds in chunks' current audio, into a text file beside each wav. A line sheet's finished mp3s are what gets
+# used, so there every line is timed as exported, and stays timed in later renders.
+def run_timings(args):
+    from story_speak.audio.render import chunk_states, format_chunk_numbers, parse_chunk_numbers, respell
+    from story_speak.audio.sounds import SoundError, SoundTimer
+
+    story = story_at(args.work)
+    chunks = story.chunk_plan().chunks
+    if story.unchunked():
+        raise SystemExit("The script changed since chunking, so chunk numbers may point at other lines. Run chunk first.")
+    if story.line_sheet():
+        story.write_render_options(story.render_options().model_copy(update={"sounds": True}))
+        write_lines(story, story.path(LINES), True)
+        return
+    try:
+        picked = sorted(parse_chunk_numbers(args.only, len(chunks)) if args.only else range(len(chunks)))
+    except ValueError as e:
+        raise SystemExit(str(e))
+    cast = story.cast()
+    clips = [resolve_voice(cast, story.work, c.speaker, c.delivery, c.kind).clip for c in chunks]
+    states, respellings = chunk_states(story, chunks, clips, story.render_settings()), story.pronunciations().respellings
+    timer, written, silent = SoundTimer(), 0, set()
+    for n, index in enumerate(picked, 1):
+        progress("Timing", n, len(picked))
+        state, take = states[index]
+        if state != "current" or take is None:
+            silent.add(index)
+            continue
+        record = story.render_record(take)
+        try:
+            timer.write_file(story, take, record.text if record else respell(chunks[index].text, respellings))
+            written += 1
+        except SoundError as e:
+            print(f"Chunk {index + 1} has no timings: {e}")
+    print(f"Wrote timings for {written} chunks beside their wavs in {story.path(AUDIO)}")
+    if silent:
+        print(f"No current audio, so not timed: chunks {format_chunk_numbers(silent)}. Render them first.")
 
 
 def report_voice_fallbacks(resolved: list):
@@ -854,6 +927,12 @@ def add_render_arguments(parser: argparse.ArgumentParser, settings: Settings):
     parser.add_argument("--no-word-check", action="store_true", help="don't hear each take back with Whisper to catch wrong words")
     parser.add_argument("--denoise", action=argparse.BooleanOptionalAction,
                         help="take the vocoder's static off story.mp3 (default: the story's choice on the Output tab)")
+    add_sounds_argument(parser)
+
+
+def add_sounds_argument(parser: argparse.ArgumentParser):
+    parser.add_argument("--sounds", action=argparse.BooleanOptionalAction,
+                        help="time each sound of a line sheet's lines in lines.json (default: the story's choice on the Output tab)")
 
 
 def add_writer_arguments(parser: argparse.ArgumentParser, settings: Settings):
@@ -962,6 +1041,24 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     render.add_argument("--ask-timeout", type=float, default=120)
     add_services_argument(render)
     render.set_defaults(run=run_render)
+
+    sheet = passes.add_parser("import-lines", help="make or update a story from a sheet of separate lines; not part of `run`")
+    sheet.add_argument("sheet", type=Path)
+    sheet.add_argument("work", type=Path)
+    sheet.add_argument("--voices", type=Path, default=Path(settings.voices), help="voice library directory")
+    sheet.add_argument("--voice", help="the library voice that says the lines; otherwise the one it has")
+    sheet.set_defaults(run=run_import_lines)
+
+    timings = passes.add_parser("timings", help="write when each speech sound is heard to a text file beside each chunk's wav; not part of `run`")
+    timings.add_argument("work", type=Path)
+    timings.add_argument("--only", help="time just these chunks, e.g. '4, 9-11'; otherwise every chunk with current audio, as for a line sheet always")
+    timings.set_defaults(run=run_timings)
+
+    export = passes.add_parser("export-lines",help="write a line sheet story's audio as one mp3 per line; not part of `run`")
+    export.add_argument("work", type=Path)
+    export.add_argument("folder", type=Path)
+    add_sounds_argument(export)
+    export.set_defaults(run=run_export_lines)
 
     review = passes.add_parser("review", help="answer questions that took their default")
     review.add_argument("work", type=Path)

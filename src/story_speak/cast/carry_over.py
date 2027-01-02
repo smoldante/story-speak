@@ -48,7 +48,7 @@ def _matched(old: list[AttributedSpan], new: list[Span]) -> tuple[dict[str, Attr
 
 # An old line on its new text, keeping its review. A rewrite only survives the text it was written from, and a speaker
 # only while they're in the cast; losing either flags the line. A suggestion only survives the text it was made for.
-def _carried(old: AttributedSpan, new: Span, same_text: bool, speakers: set[str]) -> AttributedSpan:
+def carried_line(old: AttributedSpan, new: Span, same_text: bool, speakers: set[str]) -> AttributedSpan:
     rewrite_lost = old.action == "rewrite" and not same_text
     speaker = old.speaker if old.speaker in speakers else UNKNOWN
     return old.model_copy(update={
@@ -77,7 +77,7 @@ def carry_over(previous: list[AttributedParagraph], segments: list[SegmentedPara
         spans = []
         for span, fresh in zip(paragraph.spans, apply_labels(paragraph, labels, lookup, before, after).spans):
             old = exact.get(span.id) or close.get(span.id)
-            spans.append(_carried(old, span, span.id in exact, speakers) if old else fresh)
+            spans.append(carried_line(old, span, span.id in exact, speakers) if old else fresh)
             carried.exact += span.id in exact
             carried.close += span.id in close and span.id not in exact
             carried.new += not old
